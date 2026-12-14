@@ -1,5 +1,6 @@
 // Exercise nested navigation in the real renderer, without touching user projects.
 // Run with: npm run test:ui
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

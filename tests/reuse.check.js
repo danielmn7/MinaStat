@@ -1,5 +1,6 @@
 // Re-running an analysis or graph reuses it; Duplicate makes an independent copy.
 // Runs the real renderer with an isolated profile. Run with: npm run test:ui
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -80,7 +81,20 @@ const jsCharMap = {
 function escapeUnsafeChars(str) {
   return str.replace(/[<>\/\\\b\f\n\r\t\0\u2028\u2029]/g, (ch) => jsCharMap[ch]);
 }
+// A graph control that now lives in a compact ribbon/More popover is reached through its
+// real trigger first, as a user would; the popover is placed on its next rendered frame.
+async function reveal(selector, index) {
+  const trigger = await run(`(() => {
+    const panel = document.querySelectorAll(${JSON.stringify(selector)})[${index}]?.closest('.ui-popup');
+    return panel && !panel.matches(':popover-open') ? panel.dataset.trigger : null;
+  })()`);
+  if (!trigger) return;
+  await click('#' + trigger);
+  await run(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+  assert.ok(await run(`document.querySelector('#${trigger}').getAttribute('aria-expanded') === 'true'`), 'compact popover opens for ' + selector);
+}
 async function click(selector, index = 0, button = 'left') {
+  await reveal(selector, index);
   const point = await run(`(() => {
     const target = document.querySelectorAll(${JSON.stringify(selector)})[${index}];
     if (!target || !target.checkVisibility()) throw new Error('Not visible: ' + ${JSON.stringify(selector)});
@@ -188,7 +202,9 @@ app.whenReady().then(async () => {
   ok('a reused analysis reflects edited data', s.results.length === 1 && near(s.graphs[0].spec.opts.sig[0].p, T.unpairedT(a, editedB, true).p));
 
   // The guide's sparse Welch spec (no alternative) is the same analysis as the dialog's.
+  await click('#app-help-trigger'); // the guide lives in the header Help menu
   await click('#btn-guide');
+  await click('#guide-generic'); // a table is active: walk the general questions, not the table's own
   for (const index of [0, 1, 0, 0]) await click('#guide-body .guide-opt', index);
   await click('#guide-body .guide-opt', 0);
   await click('#guide-body .btn-accent');

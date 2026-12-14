@@ -1,4 +1,5 @@
 // Run the actual renderer with an isolated autosave/profile. No user project or clipboard is used.
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -83,7 +84,9 @@ async function importGroups(names, groups, name) {
   return (await state()).active.id;
 }
 async function guideToVarianceQuestion() {
+  await click('#app-help-trigger'); // the guide lives in the header Help menu
   await click('#btn-guide');
+  await click('#guide-generic'); // a table is active: walk the general questions, not the table's own
   for (const index of [0, 1, 0, 0]) await click('#guide-body .guide-opt', index);
 }
 async function waitForAutosave() {
@@ -286,7 +289,11 @@ app.whenReady().then(async () => {
 
   await importGroups(['One', 'Two', 'Three'], [[1, 2, 3, 4], [2, 5, 8, 11], [1, 2, 5, 9]], 'Three groups');
   await openAnalyze();
-  ok('variance test supports 3+ groups without offering a two-group t test', await run(`!!document.querySelector('.test-opt[data-kind="variance"]') && !document.querySelector('.test-opt[data-kind="unpaired-t"]')`));
+  ok('variance test supports 3+ groups', await run(`!!document.querySelector('.test-opt[data-kind="variance"]')`));
+  // On 3+ groups the t test compares two chosen columns, and its spread check covers only those two.
+  await click('.test-opt[data-kind="unpaired-t"]');
+  ok('a t test on 3+ groups checks the spread of the two columns it compares, not all three', await run(`!!document.querySelector('#analyze-pair-a') &&
+    Array.from(document.querySelectorAll('#analyze-opts .variance-summary tbody tr td:first-child')).map((td) => td.textContent).join() === 'One,Two'`));
   await click('.test-opt[data-kind="variance"]');
   ok('multi-group diagnostic is labeled omnibus, not a pairwise t-test decision', await run(`document.querySelector('.variance-advice').textContent.includes('omnibus') && document.querySelectorAll('.variance-summary tbody tr').length === 3`));
   await click('#analyze-go');

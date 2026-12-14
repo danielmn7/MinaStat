@@ -1,0 +1,29 @@
+cff-version: 1.2.0
+message: "If you use MinaStat in published work, please cite the version you used."
+type: software
+title: "MinaStat: scientific statistics and graphs"
+abstract: >-
+  MinaStat is a desktop application for the statistical analysis of laboratory data:
+  t tests, one-way and two-way ANOVA with multiple comparisons, repeated-measures and
+  mixed-effects models, nonparametric and permutation tests, lognormal analyses,
+  normality, variance and outlier tests, correlation and regression, and Kaplan-Meier
+  survival analysis. It guides the choice of test from the data at hand, reports each
+  result with the method used, and draws a graph of each analysis. Its calculations are
+  checked against released R packages, SciPy and published reference values.
+authors:
+  - family-names: Minassian
+    given-names: Daniel
+version: 1.4.0
+date-released: 2026-12-13
+repository-code: "https://github.com/danielmn7/MinaStat"
+url: "https://github.com/danielmn7/MinaStat"
+license: AGPL-3.0-only
+keywords:
+  - statistics
+  - biostatistics
+  - ANOVA
+  - multiple comparisons
+  - nonparametric tests
+  - survival analysis
+  - scientific graphs
+  - desktop application

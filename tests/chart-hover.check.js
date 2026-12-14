@@ -2,6 +2,7 @@
 // point under the cursor shows its own value(s), anywhere else over a bar still shows
 // that bar's mean / median / mode / range, and the hover ring never reaches an export.
 // Run with: npm run test:ui
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

@@ -14,8 +14,13 @@ function ok(name, condition) { assert.ok(condition, name); console.log('PASS', n
 try {
   ok('missing recovery record is safe', readRecovery(file) === null);
   writeRecovery(file, json, source, 'first-checkpoint');
-  assert.deepStrictEqual(readRecovery(file), { state, filePath: source, checkpointId: 'first-checkpoint' });
+  assert.deepStrictEqual(readRecovery(file), { state, filePath: source, checkpointId: 'first-checkpoint', savedContent: null });
   ok('snapshot and native destination round-trip together', true);
+  writeRecovery(file, json, source, 'first-checkpoint', 'saved-fingerprint');
+  ok('the last-saved content fingerprint round-trips with its file', readRecovery(file).savedContent === 'saved-fingerprint');
+  writeRecovery(file, json, null, 'first-checkpoint', 'saved-fingerprint');
+  ok('an unsaved workspace never records a saved fingerprint', readRecovery(file).savedContent === null);
+  writeRecovery(file, json, source, 'first-checkpoint');
   const before = fs.readFileSync(file, 'utf8');
   assert.throws(() => writeRecovery(file, '{invalid', source), SyntaxError);
   assert.throws(() => writeRecovery(file, '{}', source), /Invalid recovery snapshot/);
@@ -32,7 +37,7 @@ try {
   ok('unsaved recovery has an explicit null association', readRecovery(file).filePath === null);
   for (const filePath of ['relative.json', 42, {}, '']) {
     fs.writeFileSync(file, JSON.stringify({ version: 1, state, filePath }));
-    assert.deepStrictEqual(readRecovery(file), { state, filePath: null, checkpointId: null });
+    assert.deepStrictEqual(readRecovery(file), { state, filePath: null, checkpointId: null, savedContent: null });
   }
   ok('invalid native path metadata preserves data but never binds a destination', true);
   for (const record of ['not JSON', 'null', JSON.stringify({ version: 2, state }), JSON.stringify({ version: 1, state: {} })]) {

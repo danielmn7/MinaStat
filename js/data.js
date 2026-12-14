@@ -67,7 +67,9 @@ const DataLib = (function () {
       this.rows.forEach((row, ri) => { if (row.some(numeric)) rowIdx.push(ri); });
       const grid = rowIdx.map((ri) => this.groupNames.map((_, gi) => Array.from({ length: n }, (_, s) => { const v = this.rows[ri][gi * n + s]; return numeric(v) ? Number(v) : null; })));
       const rowNames = rowIdx.map((ri) => (this.rowTitles[ri] && String(this.rowTitles[ri]).trim()) || ('Row ' + (ri + 1)));
-      return { rowNames, colNames: this.groupNames.slice(), nsub: n, grid };
+      // rowIndex[i] is the sheet row behind grid[i], so a choice made for a row
+      // stays with that row when a blank row elsewhere gains or loses data.
+      return { rowNames, colNames: this.groupNames.slice(), nsub: n, grid, rowIndex: rowIdx };
     }
 
     // ----- sample IDs (row titles) -----
@@ -380,12 +382,85 @@ const DataLib = (function () {
     { key: 'survival', label: 'Survival curves (Kaplan-Meier)', type: 'survival' },
   ];
 
+  // The record of an outlier removed to make this table (project version 15):
+  // { sourceTableId, sourceName, test: 'grubbs', iterative, alpha, removed: [{ group, value, G, Gcrit, p, n, sampleId? }] }.
+  // A fresh copy when well formed, otherwise null (a damaged record is dropped, not repaired).
+  function outlierRemoval(o) {
+    const fin = Number.isFinite;
+    if (!o || typeof o !== 'object' || typeof o.sourceTableId !== 'string' || typeof o.sourceName !== 'string' || o.test !== 'grubbs' ||
+      typeof o.iterative !== 'boolean' || !fin(o.alpha) || !Array.isArray(o.removed) || !o.removed.length) return null;
+    const removed = o.removed.map((r) => (r && typeof r === 'object' && typeof r.group === 'string' && [r.value, r.G, r.Gcrit, r.p].every(fin) && Number.isInteger(r.n) &&
+      (r.sampleId === undefined || typeof r.sampleId === 'string')
+      ? Object.assign({ group: r.group, value: r.value, G: r.G, Gcrit: r.Gcrit, p: r.p, n: r.n }, r.sampleId !== undefined ? { sampleId: r.sampleId } : {}) : null));
+    if (removed.includes(null)) return null;
+    return { sourceTableId: o.sourceTableId, sourceName: o.sourceName, test: 'grubbs', iterative: o.iterative, alpha: o.alpha, removed };
+  }
+
+  // The record of the tables combined to make this table (project version 20; Grouped sources, version 25):
+  // { sources: [{ tableId, name, columns: [names], cells: [[cell text per column]] }], arrangement: 'side' | 'grouped',
+  //   sameNames: 'separate' | 'pool', xAxis: 'groups' | 'tables', names: { key: name }, order: [keys] | null,
+  //   at: 'YYYY-MM-DD', updated?: true, kept?: text }.
+  // Tables combined from Grouped tables have arrangement 'addGroups' | 'addRows' and Grouped sources
+  // { tableId, name, type: 'grouped', groupNames, rowTitles, nsub, rows: [[groupNames.length * nsub cell texts]] }.
+  // `sources` holds each table as it was when this one was made or last updated (js/combine.js).
+  // A fresh copy when well formed, otherwise null (a damaged record is dropped, not repaired).
+  function combinedFrom(o) {
+    const str = (v) => typeof v === 'string', strs = (a) => Array.isArray(a) && a.every(str);
+    if (!o || typeof o !== 'object' || !Array.isArray(o.sources) || o.sources.length < 2 || !['side', 'grouped', 'addGroups', 'addRows'].includes(o.arrangement) ||
+      !['separate', 'pool'].includes(o.sameNames) || !['groups', 'tables'].includes(o.xAxis) || !str(o.at) ||
+      !o.names || typeof o.names !== 'object' || Array.isArray(o.names) || !Object.values(o.names).every(str) || !(o.order === null || strs(o.order)) ||
+      !(o.updated === undefined || o.updated === true) || !(o.kept === undefined || str(o.kept))) return null;
+    const grouped = o.arrangement === 'addGroups' || o.arrangement === 'addRows';
+    const named = (s) => s && typeof s === 'object' && str(s.tableId) && str(s.name);
+    const sources = o.sources.map((s) => (!named(s) ? null
+      : grouped ? (s.type === 'grouped' && strs(s.groupNames) && strs(s.rowTitles) && Number.isInteger(s.nsub) && s.nsub > 0 && Array.isArray(s.rows) &&
+        s.rows.length === s.rowTitles.length && s.rows.every((r) => strs(r) && r.length === s.groupNames.length * s.nsub)
+        ? { tableId: s.tableId, name: s.name, type: 'grouped', groupNames: s.groupNames.slice(), rowTitles: s.rowTitles.slice(), nsub: s.nsub, rows: s.rows.map((r) => r.slice()) } : null)
+      : (strs(s.columns) && Array.isArray(s.cells) && s.cells.length === s.columns.length && s.cells.every(strs)
+        ? { tableId: s.tableId, name: s.name, columns: s.columns.slice(), cells: s.cells.map((c) => c.slice()) } : null)));
+    if (sources.includes(null) || new Set(sources.map((s) => s.tableId)).size !== sources.length) return null;
+    return Object.assign({ sources, arrangement: o.arrangement, sameNames: o.sameNames, xAxis: o.xAxis, names: Object.assign({}, o.names),
+      order: o.order === null ? null : o.order.slice(), at: o.at }, o.updated ? { updated: true } : {}, o.kept !== undefined ? { kept: o.kept } : {});
+  }
+
+  // The record of the table this one holds the logarithms of (project version 29):
+  // { sourceTableId, base: 'log10' | 'ln' | 'log2', axes?: ['x'] | ['y'] | ['x', 'y'] } (axes: XY tables).
+  // The values are rebuilt from that table whenever it changes (js/log-transform.js). A fresh copy
+  // when well formed, otherwise null (a damaged record is dropped: the table keeps its values).
+  function logOf(o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o) || typeof o.sourceTableId !== 'string' || !o.sourceTableId ||
+      !['log10', 'ln', 'log2'].includes(o.base)) return null;
+    if (o.axes !== undefined && !(Array.isArray(o.axes) && o.axes.length >= 1 && o.axes.length <= 2 &&
+      o.axes.every((a) => a === 'x' || a === 'y') && new Set(o.axes).size === o.axes.length)) return null;
+    return Object.assign({ sourceTableId: o.sourceTableId, base: o.base }, o.axes ? { axes: o.axes.slice() } : {});
+  }
+
+  // The table's two answers from the "Your data" panel (project version 26): { normalEvidence:
+  // 'normal' | 'lognormal', unit: 'several' }, only the answers that differ from the defaults (Not
+  // sure, one independent animal). A fresh copy, or null when nothing valid differs (a table at the
+  // defaults saves no key).
+  const DESIGN_VALUES = { normalEvidence: ['normal', 'lognormal'], unit: ['several'] };
+  function design(o) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+    const out = {};
+    Object.keys(DESIGN_VALUES).forEach((k) => { if (DESIGN_VALUES[k].includes(o[k])) out[k] = o[k]; });
+    return Object.keys(out).length ? out : null;
+  }
+
   function fromJSON(o) {
     const t = new DataTable(o.type || 'column');
     t.id = o.id || uid('tbl_');
     t.name = o.name;
     t.type = o.type;
     t.notes = o.notes || '';
+    const removal = outlierRemoval(o.outlierRemoval);
+    if (removal) t.outlierRemoval = removal;
+    const combined = combinedFrom(o.combinedFrom);
+    if (combined) t.combinedFrom = combined;
+    const answers = design(o.design);
+    if (answers) t.design = answers;
+    const log = logOf(o.logOf);
+    if (log) t.logOf = log;
     // Projects saved before sample IDs existed have no field: every row is unlabeled.
     t.sampleIds = Array.isArray(o.sampleIds) ? o.sampleIds.map((v) => (v == null ? '' : String(v))) : [];
     if (o.type === 'grouped') {
@@ -397,13 +472,19 @@ const DataLib = (function () {
       if (!t.rows.length) t.ensureRows(4);
       return t;
     }
-    t.columns = (o.columns || []).map((c) => ({ name: c.name, role: c.role }));
+    // A column an analysis refers to carries an id (project version 22); no two columns share one.
+    const ids = new Set();
+    t.columns = (o.columns || []).map((c) => {
+      const column = { name: c.name, role: c.role };
+      if (typeof c.id === 'string' && c.id && !ids.has(c.id)) { column.id = c.id; ids.add(c.id); }
+      return column;
+    });
     t.rows = (o.rows || []).map((r) => r.slice());
     if (!t.rows.length) t.ensureRows(8);
     return t;
   }
 
-  return { DataTable, parseDelimited, looksLikeHeader, tableFromParsed, groupedFromParsed, sample, sampleList, roleFor, fromJSON };
+  return { DataTable, parseDelimited, looksLikeHeader, tableFromParsed, groupedFromParsed, sample, sampleList, roleFor, fromJSON, outlierRemoval, combinedFrom, design, logOf };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = DataLib;

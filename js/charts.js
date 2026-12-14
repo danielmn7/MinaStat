@@ -1,8 +1,8 @@
 /*
- * charts.js — SVG figure engine for StatLab.
+ * charts.js — SVG figure engine for MinaStat.
  * Each builder returns an SVG markup string. Standalone (no stats dependency).
  */
-const Charts = (function () {
+const Charts = (function (FigureSVG) {
   'use strict';
 
   const PALETTE = ['#0d9488', '#2563eb', '#dc2626', '#d97706', '#7c3aed', '#0891b2', '#65a30d', '#db2777'];
@@ -15,7 +15,8 @@ const Charts = (function () {
   // under common color-vision deficiencies. `group` drives the picker's subheaders.
   const PALETTES = [
     // --- general categorical ---
-    { id: 'statlab', name: 'StatLab', group: 'General', colors: PALETTE },
+    { id: 'statlab', name: 'MinaStat', group: 'General', colors: PALETTE },
+    { id: 'prism', name: 'Standard palette', group: 'General', colors: ['#137DE0', '#C31418', '#66AB09', '#F76A0E', '#EACD1E', '#8809B5'] },
     { id: 'tableau10', name: 'Tableau 10', group: 'General', colors: ['#4E79A7', '#F28E2B', '#E15759', '#76B7B2', '#59A14F', '#EDC948', '#B07AA1', '#FF9DA7', '#9C755F', '#BAB0AC'] },
     { id: 'd3cat10', name: 'D3 Category 10', group: 'General', colors: ['#1F77B4', '#FF7F0E', '#2CA02C', '#D62728', '#9467BD', '#8C564B', '#E377C2', '#7F7F7F', '#BCBD22', '#17BECF'] },
     { id: 'set1', name: 'ColorBrewer Set1', group: 'General', colors: ['#E41A1C', '#377EB8', '#4DAF4A', '#984EA3', '#FF7F00', '#FFFF33', '#A65628', '#F781BF', '#999999'] },
@@ -51,6 +52,9 @@ const Charts = (function () {
     { id: 'greens', name: 'Greens', group: 'Single-hue', cb: true, colors: ['#00441B', '#006D2C', '#238B45', '#41AB5D', '#74C476', '#A1D99B', '#C7E9C0'] },
     { id: 'grayscale', name: 'Grayscale', group: 'Single-hue', cb: true, colors: ['#1A1A1A', '#4D4D4D', '#737373', '#969696', '#B3B3B3', '#CCCCCC'] },
   ];
+  // When a palette has fewer colours than a graph has groups, the first of these with enough
+  // (7–10) replaces it, so no colour repeats.
+  const CB_FALLBACK = ['tolBright', 'okabe', 'tolMuted', 'tableauCB'];
   function paletteById(id) { return PALETTES.find((p) => p.id === id) || null; }
   // Expand a palette's colors to exactly n entries by cycling — keeps per-item color
   // swatches aligned 1:1 with groups even when there are more groups than base colors.
@@ -70,7 +74,8 @@ const Charts = (function () {
     const stroke = opt.stroke || fill;
     const fo = opt.fillOpacity != null ? opt.fillOpacity : 1;
     const sw = opt.strokeWidth != null ? opt.strokeWidth : 0.8;
-    const x = opt.attrs ? ' ' + opt.attrs : '';
+    // strokeOpacity (optional): a marker faded under a comparison label (SIG_FADE)
+    const x = (opt.strokeOpacity != null ? ` stroke-opacity="${opt.strokeOpacity}"` : '') + (opt.attrs ? ' ' + opt.attrs : '');
     const common = `fill-opacity="${fo}" stroke="${stroke}" stroke-width="${sw}"`;
     switch (shape) {
       case 'square': { const s = r * 1.78; return `<rect x="${(cx - s / 2).toFixed(2)}" y="${(cy - s / 2).toFixed(2)}" width="${s.toFixed(2)}" height="${s.toFixed(2)}" fill="${fill}" ${common}${x}/>`; }
@@ -102,19 +107,23 @@ const Charts = (function () {
   // A data value as entered: 12 significant digits drops binary float noise only.
   function rawNum(v) { return String(+(+v).toPrecision(12)); }
   // ---- collision-free point placement (column scatters) ----
-  // Bar-with-points, dot plots and box-plot outliers spread replicates sideways.
-  // Random jitter alone lets near-equal values land on the same spot and bury one
-  // another, so points are laid out like a beeswarm: each keeps its seeded jitter
-  // offset when that spot is clear, otherwise it slides sideways just far enough
-  // to clear its neighbours. y is never moved — it encodes the value.
+  // Bar-with-points, dot plots and box-plot outliers sit on their column's centre
+  // line and move sideways only when they must: a point whose marker would overlap
+  // another's takes the clear spot nearest the centre, so near-equal values line up
+  // side by side and the rest stay stacked on the centre. Points sit on the column's
+  // error bar, which is drawn over them so it still reads, unless the graph asks for
+  // them beside it (opts.pointsBesideErrorBar, below). y is never moved — it encodes the value.
   // Horizontal footprint of each symbol relative to a radius-r circle, so wider
   // shapes (diamond tips, cross arms) keep the same visual gap as circles.
   const MARKER_EXTENT = { circle: 1, square: 1.12, triangle: 1.12, diamond: 1.4, cross: 1.3 };
   const SWARM_GAP = 0.8;   // clear space (px) kept between neighbouring markers
   function markerRadius(r, shape, strokeWidth) { return r * (MARKER_EXTENT[shape] || 1) + (strokeWidth || 0) / 2; }
-  // The column's error bar is an obstacle too: a point beside it slides sideways
-  // until its marker stays this far (px) from the stem and caps, rather than being
-  // drawn across the whisker (issue #17 used to fade such points instead).
+  // ---- points beside the error bar (opts.pointsBesideErrorBar === true) ----
+  // By default points sit on the column's error bar. With this option the error bar is an
+  // obstacle too: a point on it slides sideways until its marker stays this far (px) from
+  // the stem and caps. Chart types that draw points over an error bar:
+  const ERRBAR_POINT_CHARTS = ['bar', 'dot', 'grouped'];
+  const besideErrorBar = (opts) => !!(opts && opts.pointsBesideErrorBar === true);
   const ERRBAR_GAP = 1.5;
   // Error-bar geometry in the points' y units, with x measured from the column
   // centre (the stem is at x = 0): the stem spans y0..y1 and each cap is a
@@ -123,9 +132,10 @@ const Charts = (function () {
   // end at `off`, beyond the plot, so the stem keeps running that way. both = the
   // whisker extends below the mean too; otherwise the stem runs from the mean up to
   // the upper cap (a negative mean's stem spans both sides, as barChart draws it).
-  function errorBarShape(Y, m, err, both, capW, hw, off) {
+  // `ends` ([lo, hi], optional) gives a bar that is not m ± err (a median choice's own ends).
+  function errorBarShape(Y, m, err, both, capW, hw, off, ends) {
     const at = (v) => { const y = Y(v); return isFinite(y) ? y : off; };
-    const hi = at(m + err), lo = at(m - err), end = both || !(m >= 0) ? lo : at(m);
+    const hi = at(ends ? ends[1] : m + err), lo = at(ends ? ends[0] : m - err), end = both || !(m >= 0) ? lo : at(m);
     return { y0: Math.min(hi, end), y1: Math.max(hi, end), caps: (both ? [hi, lo] : [hi]).filter((y) => isFinite(y)), capW, hw };
   }
   // Clearance from a stroke segment needed by a marker of collision radius r.
@@ -156,8 +166,9 @@ const Charts = (function () {
     return w;
   }
   // Clear x in [-W, W] nearest `target`, given forbidden open intervals `blocks`
-  // ([a, b] pairs). Returns null when the whole band is covered.
-  function clearSpot(blocks, target, W) {
+  // ([a, b] pairs). Returns null when the whole band is covered. `side` (optional,
+  // −1 left / +1 right) picks the end when both are equally near.
+  function clearSpot(blocks, target, W, side) {
     if (!blocks.length) return target;
     blocks.sort((p, q) => p[0] - q[0]);
     const eps = 1e-6;
@@ -166,7 +177,11 @@ const Charts = (function () {
       if (k < blocks.length && blocks[k][0] < b) { b = Math.max(b, blocks[k][1]); continue; }
       if (target > a && target < b) {                      // target is covered: nearest clear spots are this run's ends
         const okA = a >= -W - eps, okB = b <= W + eps;
-        if (okA && okB) return (target - a <= b - target) ? a : b;
+        if (okA && okB) {
+          const da = target - a, db = b - target;
+          if (side && Math.abs(da - db) <= 1e-9 * Math.max(1, da, db)) return side > 0 ? b : a;
+          return da <= db ? a : b;
+        }
         return okA ? a : okB ? b : null;
       }
       if (k < blocks.length) { a = blocks[k][0]; b = blocks[k][1]; }
@@ -174,34 +189,39 @@ const Charts = (function () {
     return target;
   }
   // One placement pass over points sorted by y (`order`). pts[i] = { y, pref, r }:
-  // pixel y, preferred x offset, and collision radius. Clearances scale by `s`.
-  // keep[i] (optional) lists the x-intervals the error bar forbids for point i;
-  // they never scale, so markers may crowd each other before they cross the bar.
-  // toCenter packs points toward the column centre instead of their jitter
-  // offsets. Returns { xs, clean }; when a point finds no clear spot the pass
+  // pixel y, a seeded offset whose sign breaks ties, and collision radius. Every
+  // point aims for the column centre. Clearances scale by `s`.
+  // keep[i] (optional) lists the x-intervals point i must stay out of (the error bar
+  // when points go beside it, and a comparison label, see clearOfLabels); they never
+  // scale, so markers may crowd each other before they cross the bar or the label.
+  // A point with a clear spot equally near on both sides goes to the side holding
+  // fewer points so far (its seeded side when they are level), so the column stays
+  // balanced. Returns { xs, clean }; when a point finds no clear spot the pass
   // aborts (clean:false) unless `force`, which puts it in the least-crowded spot.
-  function swarmPass(pts, order, W, s, toCenter, force, keep) {
+  function swarmPass(pts, order, W, s, force, keep) {
     const xs = new Array(pts.length).fill(0);
     const placed = [];
     let rMax = 0; pts.forEach((p) => { if (p.r > rMax) rMax = p.r; });
     const reach = (2 * rMax + SWARM_GAP) * s;
-    let lo = 0, clean = true;
+    let lo = 0, clean = true, left = 0, right = 0;
     for (const i of order) {
       const p = pts[i];
-      const target = toCenter ? p.pref * 1e-3 : Math.max(-W, Math.min(W, p.pref)); // tiny bias keeps each point on its jitter side
+      const target = 0;
       if (!isFinite(p.y)) { xs[i] = target; continue; }   // not drawable (e.g. ≤ 0 on a log axis)
       while (lo < placed.length && pts[placed[lo]].y < p.y - reach) lo++;
       const blocks = [], bar = keep ? keep[i] : [];
       for (let k = lo; k < placed.length; k++) {
+        // only markers that would overlap push each other aside (then SWARM_GAP apart); two
+        // that merely come within the gap stay stacked, rather than one moving a fraction of a pixel
         const j = placed[k], d = (p.r + pts[j].r + SWARM_GAP) * s, dy = p.y - pts[j].y;
-        if (dy < d) { const w = Math.sqrt(d * d - dy * dy); blocks.push([xs[j] - w, xs[j] + w]); }
+        if (dy < (p.r + pts[j].r) * s) { const w = Math.sqrt(d * d - dy * dy); blocks.push([xs[j] - w, xs[j] + w]); }
       }
-      let x = clearSpot(bar.length ? blocks.concat(bar) : blocks, target, W);
+      let x = clearSpot(bar.length ? blocks.concat(bar) : blocks, target, W, left < right ? -1 : right < left ? 1 : p.pref < 0 ? -1 : 1);
       if (x == null) {
         clean = false;
         if (!force) return { xs, clean };
-        // Too dense to keep every marker clear: take the grid spot off the error bar
-        // (when the slot has one) overlapped by the fewest neighbours, nearest the
+        // Too dense to keep every marker clear: take the grid spot off the keep-outs
+        // (when the point has any) overlapped by the fewest neighbours, nearest the
         // target on ties, so the pile spreads evenly.
         const steps = Math.min(60, Math.max(2, Math.ceil(2 * W / Math.max(1, p.r))));
         const step = (2 * W) / steps, cover = new Array(steps + 2).fill(0), coverBar = new Array(steps + 2).fill(0);
@@ -219,29 +239,38 @@ const Charts = (function () {
         x = best;
       }
       xs[i] = x; placed.push(i);
+      if (x < -1e-9) left++; else if (x > 1e-9) right++;
     }
     return { xs, clean };
   }
-  // After a centre-packed pass, slide each point back toward its own jitter offset
-  // as far as its neighbours allow, so points away from the crowded rows keep the
-  // usual scattered look instead of lining up on the centre (and the error bar).
-  // Each move lands on a spot clear of every other point, so no overlap is added,
-  // and stays inside the usual cloud half-width W so packed rows are not
-  // reshuffled into gappy, wider rows. Nor does a move cross the error bar (keep).
-  function settleTowardJitter(pts, order, xs, W, s, keep) {
+  // A row of near-equal values is centred on the column: the pass above grows a row one
+  // point at a time from the centre, which leaves a pair, or any even-sized row, off to
+  // one side. A row is a run of points each within half a marker of the next in y (the
+  // rows swarmSlot sizes the slot for). It moves as a whole, and only if every point in
+  // it then stays clear of the points outside the row, out of its keep-outs and
+  // inside [-W, W].
+  function centreRows(pts, order, xs, W, s, keep) {
+    const seq = order.filter((i) => isFinite(pts[i].y)), eps = 1e-6;
     let rMax = 0; pts.forEach((p) => { if (p.r > rMax) rMax = p.r; });
     const reach = (2 * rMax + SWARM_GAP) * s;
-    const seq = order.filter((i) => isFinite(pts[i].y));
-    const CROWD = 64;   // a point with this many close neighbours is boxed in — leave it be
-    for (let k = 0; k < seq.length; k++) {
-      const i = seq[k], p = pts[i], blocks = [];
-      const add = (j) => { const d = (p.r + pts[j].r + SWARM_GAP) * s, dy = Math.abs(p.y - pts[j].y); if (dy < d) { const w = Math.sqrt(d * d - dy * dy); blocks.push([xs[j] - w, xs[j] + w]); } };
-      for (let m = k - 1; m >= 0 && p.y - pts[seq[m]].y < reach && blocks.length <= CROWD; m--) add(seq[m]);
-      for (let m = k + 1; m < seq.length && pts[seq[m]].y - p.y < reach && blocks.length <= CROWD; m++) add(seq[m]);
-      if (blocks.length > CROWD) continue;
-      if (keep) blocks.push(...keep[i]);
-      const x = clearSpot(blocks, Math.max(-W, Math.min(W, p.pref)), W);
-      if (x != null && Math.abs(x - p.pref) < Math.abs(xs[i] - p.pref)) xs[i] = x;
+    const sameRow = (i, j) => Math.abs(pts[j].y - pts[i].y) < (pts[i].r + pts[j].r + SWARM_GAP) * s / 2;
+    for (let a = 0, b; a < seq.length; a = b) {
+      b = a + 1;
+      while (b < seq.length && sameRow(seq[b - 1], seq[b])) b++;
+      if (b - a < 2) continue;
+      let lo = Infinity, hi = -Infinity;
+      for (let k = a; k < b; k++) { lo = Math.min(lo, xs[seq[k]]); hi = Math.max(hi, xs[seq[k]]); }
+      const shift = -(lo + hi) / 2;
+      if (Math.abs(shift) < eps || lo + shift < -W - eps || hi + shift > W + eps) continue;
+      let ok = true;
+      for (let k = a; k < b && ok; k++) {
+        const i = seq[k], p = pts[i], x = xs[i] + shift;
+        if (keep && keep[i].some(([u, v]) => x > u + eps && x < v - eps)) { ok = false; break; }
+        const hits = (j) => { const d = (p.r + pts[j].r + SWARM_GAP) * s, dy = Math.abs(p.y - pts[j].y); return dy < (p.r + pts[j].r) * s && Math.abs(x - xs[j]) < Math.sqrt(d * d - dy * dy) - eps; };
+        for (let m = a - 1; m >= 0 && p.y - pts[seq[m]].y < reach && ok; m--) if (hits(seq[m])) ok = false;
+        for (let m = b; m < seq.length && pts[seq[m]].y - p.y < reach && ok; m++) if (hits(seq[m])) ok = false;
+      }
+      if (ok) for (let k = a; k < b; k++) xs[seq[k]] += shift;
     }
     return xs;
   }
@@ -255,28 +284,128 @@ const Charts = (function () {
   // point cloud; when the points cannot all sit clear of one another there, the
   // cloud may widen up to Wmax (the category's own slot) before markers are
   // finally allowed to overlap partially. `bar` (optional, see errorBarShape) is the
-  // column's error bar: points keep clear of it at every step, so they sit beside
-  // the whisker instead of on it. Deterministic for identical input.
-  function swarmOffsets(pts, W0, Wmax, bar) {
-    if (!pts.length) return [];
+  // column's error bar when points go beside it: they keep clear of it at every step.
+  // Deterministic for identical input.
+  function swarmOffsets(pts, W0, Wmax, bar) { return swarmLayout(pts, W0, Wmax, bar).xs; }
+  // swarmOffsets plus the clearance scale `s` the layout needed (1 = markers fully
+  // clear of one another). extra[i] (optional) adds x-intervals point i must avoid,
+  // treated like the error bar's (comparison labels, see clearOfLabels).
+  function swarmLayout(pts, W0, Wmax, bar, extra) {
+    if (!pts.length) return { xs: [], s: 1 };
     W0 = Math.max(0, W0 || 0); Wmax = Math.max(W0, Wmax || 0);
     const yKey = (p) => (isFinite(p.y) ? p.y : Infinity);
     const order = pts.map((_, i) => i).sort((a, b) => { const ya = yKey(pts[a]), yb = yKey(pts[b]); return ya === yb ? a - b : ya < yb ? -1 : 1; });
-    const keep = bar ? pts.map((p) => errorBarBlocks(bar, p.y, p.r)) : null;
-    const tiers = [[W0, 1, false], [W0, 1, true]];
-    if (Wmax > W0) tiers.push([Wmax, 1, true]);
-    tiers.push([Wmax, 0.75, true]);
-    for (const [W, s, c] of tiers) {
-      const r = swarmPass(pts, order, W, s, c, false, keep);
-      if (r.clean) return c ? settleTowardJitter(pts, order, r.xs, W0, s, keep) : r.xs;
+    const keep = bar || extra ? pts.map((p, i) => (bar ? errorBarBlocks(bar, p.y, p.r) : []).concat(extra ? extra[i] : [])) : null;
+    const tiers = [[W0, 1]];
+    if (Wmax > W0) tiers.push([Wmax, 1]);
+    tiers.push([Wmax, 0.75]);
+    for (const [W, s] of tiers) {
+      const r = swarmPass(pts, order, W, s, false, keep);
+      if (r.clean) return { xs: centreRows(pts, order, r.xs, W, s, keep), s };
     }
-    return settleTowardJitter(pts, order, swarmPass(pts, order, Wmax, 0.5, true, true, keep).xs, W0, 0.5, keep);
+    return { xs: swarmPass(pts, order, Wmax, 0.5, true, keep).xs, s: 0.5 };
+  }
+  // ---- comparison labels clear of the points ----
+  // A point that would sit under a comparison label (p value or asterisks) slides
+  // sideways within its column's usual reach; where there is no room it is drawn at
+  // SIG_FADE opacity so the label reads. Its value and y never change.
+  const SIG_FADE = 0.35;
+  // markerSVG options for a point left under a label: fill and stroke at SIG_FADE of their own opacity.
+  function fadeOpt(faded, opt) {
+    if (!faded) return opt;
+    const fo = opt.fillOpacity != null ? opt.fillOpacity : 1;
+    return Object.assign({}, opt, { fillOpacity: +(fo * SIG_FADE).toFixed(3), strokeOpacity: SIG_FADE, attrs: (opt.attrs ? opt.attrs + ' ' : '') + 'data-faded="1"' });
+  }
+  // Does a marker of collision radius r centred at (px, py) touch box {x0, x1, y0, y1}?
+  function touchesBox(bx, px, py, r) {
+    const dx = px < bx.x0 ? bx.x0 - px : px > bx.x1 ? px - bx.x1 : 0;
+    const dy = py < bx.y0 ? bx.y0 - py : py > bx.y1 ? py - bx.y1 : 0;
+    return dx * dx + dy * dy < r * r - 1e-6;   // a marker the layout set just clear may round onto the edge
+  }
+  // Open x-intervals (offsets from column centre x) where a marker of radius r at y touches a box.
+  function boxBlocks(boxes, x, y, r) {
+    const out = [];
+    if (!isFinite(y)) return out;
+    boxes.forEach((bx) => {
+      const dy = y < bx.y0 ? bx.y0 - y : y > bx.y1 ? y - bx.y1 : 0;
+      if (dy < r) { const w = Math.sqrt(r * r - dy * dy); out.push([bx.x0 - x - w, bx.x1 - x + w]); }
+    });
+    return out;
+  }
+  // Offsets for one column centred at x whose points must keep off the label `boxes`
+  // (see sigLayout), and faded[i] = point i still touches one. When no point touches a
+  // label the plain swarm layout is returned as is, so such figures are unchanged. A
+  // point that no spot in [-Wmax, Wmax] clears is not steered (it is faded), and the
+  // steered layout is kept only if markers stay as clear of one another as before.
+  function clearOfLabels(pts, x, W0, Wmax, bar, boxes) {
+    const plain = swarmLayout(pts, W0, Wmax, bar);
+    const hit = (xs) => pts.map((p, i) => isFinite(p.y) && boxes.some((bx) => touchesBox(bx, x + xs[i], p.y, p.r)));
+    let xs = plain.xs, faded = hit(xs);
+    if (!faded.some(Boolean)) return { xs, faded };
+    const reach = Math.max(W0 || 0, Wmax || 0);
+    const extra = pts.map((p) => {
+      const blk = boxBlocks(boxes, x, p.y, p.r);
+      if (!blk.length) return blk;
+      const all = blk.concat(bar ? errorBarBlocks(bar, p.y, p.r) : []);
+      return clearSpot(all, 0, reach) == null ? [] : blk;
+    });
+    const moved = swarmLayout(pts, W0, Wmax, bar, extra);
+    if (moved.s >= plain.s) { xs = moved.xs; faded = hit(xs); }
+    return { xs, faded };
   }
 
   // ---- numeric helpers ----
   function mean(a) { return a.reduce((s, v) => s + v, 0) / a.length; }
   function sd(a) { const m = mean(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / (a.length - 1)); }
   function sem(a) { return sd(a) / Math.sqrt(a.length); }
+  // Geometric mean, for the error-bar choice "Geometric mean only" (project version 26): NaN
+  // unless every value is positive.
+  function gmean(a) { return a.length && a.every((v) => v > 0) ? Math.exp(mean(a.map(Math.log))) : NaN; }
+  // The median error-bar choices (project version 28): "Median only", and the median with its
+  // interquartile range, its range (smallest to largest value) or its 95% confidence interval.
+  const MEDIAN_ERRORS = ['median', 'median-iqr', 'median-range', 'median-ci95'];
+  const isMedianError = (errType) => MEDIAN_ERRORS.includes(errType);
+  // A percentile by Prism's rule (GraphPad Statistics Guide, "Quartiles and the interquartile
+  // range"; Hyndman & Fan 1996, definition 6): the rank R = p(n + 1), interpolated between the
+  // values ranked either side of it, or the smallest or largest value when R falls outside 1..n.
+  // `s` is sorted.
+  function percentileOf(s, p) {
+    const n = s.length, R = p * (n + 1);
+    if (R <= 1) return s[0];
+    if (R >= n) return s[n - 1];
+    const j = Math.floor(R);
+    return s[j - 1] + (R - j) * (s[j] - s[j - 1]);
+  }
+  // The 95% CI of the median as Prism computes it (Zar 2010, Biostatistical Analysis, 5th ed.,
+  // pp. 548-549): from the (c + 1)th to the (n - c)th smallest value, c being the largest count
+  // with P(B <= c) <= 0.025 for B ~ binomial(n, 1/2). Its ends are data values and its actual
+  // confidence, 1 - 2 P(B <= c), is at least 95%. With five values or fewer no interval reaches
+  // 95% (P(B = 0) = 2^-n > 0.025), so there is none: null. `s` is sorted.
+  function medianCI95(s) {
+    const n = s.length;
+    let c = -1, below = 0, cum = 0, logP = -n * Math.LN2;   // log P(B = 0)
+    for (let k = 0; k < n; k++) {
+      if (k > 0) logP += Math.log((n - k + 1) / k);
+      cum += Math.exp(logP);
+      if (cum > 0.025) break;
+      c = k; below = cum;
+    }
+    return c < 0 ? null : { lo: s[c], hi: s[n - 1 - c], level: 1 - 2 * below };
+  }
+  // A group's median and the ends of its bar for a median choice: { m, lo, hi }, with lo = hi = m
+  // for "Median only", and `none: true` (lo = hi = m) when a 95% CI cannot be computed.
+  function medianStat(values, errType) {
+    const s = values.slice().sort((a, b) => a - b), n = s.length, m = quantile(s, 0.5);
+    if (errType === 'median-iqr') return { m, lo: percentileOf(s, 0.25), hi: percentileOf(s, 0.75) };
+    if (errType === 'median-range') return { m, lo: s[0], hi: s[n - 1] };
+    if (errType === 'median-ci95') { const ci = medianCI95(s); return ci ? { m, lo: ci.lo, hi: ci.hi, level: ci.level } : { m, lo: m, hi: m, none: true }; }
+    return { m, lo: m, hi: m };
+  }
+  // The ends of a group's error bar (m +/- err, or a median choice's own ends), and whether it has a
+  // bar to draw.
+  const upperEnd = (st) => (st.hi !== undefined ? st.hi : st.m + st.err);
+  const lowerEnd = (st) => (st.lo !== undefined ? st.lo : st.m - st.err);
+  const hasBar = (st) => (st.hi !== undefined ? st.hi > st.m || st.lo < st.m : st.err > 0);
   function quantile(s, p) { const n = s.length; if (n === 1) return s[0]; const h = (n - 1) * p, lo = Math.floor(h); return s[lo] + (h - lo) * (s[Math.min(lo + 1, n - 1)] - s[lo]); }
   function tcrit95(df) { // small lookup, good enough for CI whiskers
     const tbl = { 1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228, 12: 2.179, 15: 2.131, 20: 2.086, 30: 2.042, 60: 2.000 };
@@ -308,6 +437,8 @@ const Charts = (function () {
     return (+v.toPrecision(4)).toString();
   }
   const esc = (s) => String(s).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]));
+  // Axis-label text: ^{…} / _{…} become superscript / subscript runs; other text is drawn as before.
+  const richLabel = (s) => (FigureSVG.hasScripts(s) ? FigureSVG.richMarkup(s) : esc(s));
   const escAttr = (s) => String(s).replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
   // most-frequent value(s); null when every value is unique (no meaningful mode)
   function modeOf(a) {
@@ -320,36 +451,97 @@ const Charts = (function () {
   }
 
   // ---- shared frame ----
+  let frameSink = null;   // set by withPlotFrame for the length of one build
   function frame(opts) {
     const W = opts.width || 580, H = opts.height || 420;
     const m = Object.assign({ top: 46, right: 24, bottom: 64, left: 70 }, opts.margin || {});
-    const pw = W - m.left - m.right, ph = H - m.top - m.bottom;
+    // A canvas smaller than its margins leaves no plot area; never a negative one (invalid SVG).
+    const pw = Math.max(0, W - m.left - m.right), ph = Math.max(0, H - m.top - m.bottom);
     // padL: extra left margin a compact figure adds to centre its plot (see columnFrame)
-    return { W, H, m, pw, ph, x0: m.left, x1: m.left + pw, y0: m.top, y1: m.top + ph, padL: opts.padL || 0 };
+    const f = { W, H, m, pw, ph, x0: m.left, x1: m.left + pw, y0: m.top, y1: m.top + ph, padL: opts.padL || 0 };
+    if (frameSink) frameSink(f);
+    return f;
+  }
+  // Runs build() (which draws one chart) and reports that chart's plot area and
+  // margins in viewBox units, without changing its output. Column charts lay out a
+  // provisional frame before the real one, so the last frame is the plot.
+  function withPlotFrame(build) {
+    let last = null; const outer = frameSink;
+    frameSink = (f) => { last = f; };
+    try {
+      const svg = build();
+      return { svg, plot: last && { x: last.x0, y: last.y0, w: last.pw, h: last.ph, marginW: last.m.left + last.m.right, marginH: last.m.top + last.m.bottom } };
+    } finally { frameSink = outer; }
+  }
+  // The title is centred over the plot area (the axes), not the whole canvas: the y-axis
+  // numbers and title make the left margin wider than the right, so the canvas centre sits
+  // left of the bars. A title too long to fit there is moved only as far as it must to stay
+  // TITLE_EDGE inside the canvas; one wider than the canvas keeps the canvas centre.
+  const TITLE_EDGE = 4;
+  function titleX(f, title, ts) {
+    const half = textWidth(title, ts.titleSize, ts.bold, ts.family) / 2;
+    const lo = half + TITLE_EDGE, hi = f.W - half - TITLE_EDGE;
+    if (lo > hi) return f.W / 2;
+    return +Math.min(hi, Math.max(lo, (f.x0 + f.x1) / 2)).toFixed(2);
   }
   function open(f, title, ts) {
     ts = ts || textStyleOf(null);
-    return `<svg viewBox="0 0 ${f.W} ${f.H}" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif" style="background:#fff">` +
+    return `<svg viewBox="0 0 ${f.W} ${f.H}" xmlns="http://www.w3.org/2000/svg" font-family="${FigureSVG.FAMILIES[ts.family]}" style="background:#fff">` +
       `<rect x="0" y="0" width="${f.W}" height="${f.H}" fill="#ffffff"/>` +
-      (title ? `<text x="${f.W / 2}" y="26" text-anchor="middle" font-size="${ts.titleSize}" font-weight="${ts.titleWeight}" fill="#1c2733">${esc(title)}</text>` : '');
+      (title ? `<text x="${titleX(f, title, ts)}" y="26" text-anchor="middle" font-size="${ts.titleSize}" font-weight="${ts.titleWeight}" fill="#1c2733">${esc(title)}</text>` : '');
   }
-  function yAxis(f, sc, label, ts) {
+  function yAxis(f, sc, label, ts, mk) {
+    mk = mk || markStyleOf(null);
     ts = ts || textStyleOf(null);
-    let s = `<line x1="${f.x0}" y1="${f.y0}" x2="${f.x0}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
+    let s = `<line x1="${f.x0}" y1="${f.y0}" x2="${f.x0}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
     sc.ticks.forEach((t) => {
       const y = sc.toY(t);
       if (y < f.y0 - 0.5 || y > f.y1 + 0.5) return;
-      s += `<line x1="${f.x0 - 5}" y1="${y}" x2="${f.x0}" y2="${y}" stroke="#1c2733" stroke-width="1.1"/>`;
+      s += `<line x1="${f.x0 - 5}" y1="${y}" x2="${f.x0}" y2="${y}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.1)}"/>`;
       s += `<text x="${f.x0 - 9}" y="${y + 4}" text-anchor="end" font-size="${ts.tickSize}" fill="#5b6b7b">${(sc.fmt || fmt)(t)}</text>`;
     });
-    if (label) s += `<text transform="translate(${18 + (f.padL || 0)},${(f.y0 + f.y1) / 2}) rotate(-90)" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${esc(label)}</text>`;
+    if (label) s += `<text transform="translate(${yTitleX(f, yTickLabels(sc, f.ph), ts)},${(f.y0 + f.y1) / 2}) rotate(-90)" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${richLabel(label)}</text>`;
     return s;
+  }
+  // ---- y-axis title: a constant gap from the tick numbers ----
+  // The title sits Y_TITLE_GAP left of the widest tick number, whatever its digits,
+  // and the left margin is sized to fit: title, gap, numbers, tick marks. Five-digit
+  // numbers give the former fixed margin of 70; shorter ones bring the axis closer.
+  const Y_TITLE_X = 18;     // title baseline from the figure's left edge
+  const Y_TITLE_GAP = 10;   // title baseline to the widest tick number
+  const Y_TICK_OUT = 9;     // tick numbers end this far left of the axis
+  // the tick numbers yAxis draws on a plot ph tall (it skips ticks outside the plot)
+  function yTickLabels(sc, ph) {
+    const tol = ph > 0 ? 0.5 / ph : 0;
+    return sc.ticks.filter((t) => { const fr = sc.frac(t); return fr >= -tol && fr <= 1 + tol; }).map((t) => String((sc.fmt || fmt)(t)));
+  }
+  function yTickWidth(labels, ts) { return labels.reduce((w, l) => Math.max(w, textWidth(l, ts.tickSize, false, ts.family)), 0); }
+  function yAxisLeft(labels, ts) { return Math.ceil(Y_TITLE_X + Y_TITLE_GAP + yTickWidth(labels, ts) + Y_TICK_OUT); }
+  function yTitleX(f, labels, ts) { return +(f.x0 - Y_TICK_OUT - yTickWidth(labels, ts) - Y_TITLE_GAP).toFixed(2); }
+  // `margin` with its left side sized for the y axis of scale `sc` (chosen before the
+  // frame). An explicit margin.left is kept. `room` is extra width left of the title
+  // (a legend placed at the left).
+  function yMargin(opts, margin, sc, ts, room) {
+    const m = Object.assign({ top: 46, right: 24, bottom: 64 }, margin || {});
+    if (m.left == null) m.left = (room || 0) + yAxisLeft(yTickLabels(sc, ((opts && opts.height) || 420) - m.top - m.bottom), ts);
+    return m;
+  }
+  // Width a legend at the left needs so its longest name ends clear of the y-axis title.
+  function legendLeftRoom(names, ts) {
+    return Math.ceil(32 + names.reduce((w, nm) => Math.max(w, textWidth(nm, ts.legendSize, false, ts.family)), 0) + 0.8 * ts.labelSize);
   }
   // ---- axis scaling: linear/log, auto or custom range, plain/scientific labels ----
   let _uid = 0;
   function mkFmt(axis) {
     if (axis && axis.sci) return (v) => (v === 0 ? '0' : (+v).toExponential(1));
     return fmt;
+  }
+  // With axis.fixedDecimals every tick of a linear axis is labelled with
+  // the same number of decimals, e.g. 0.0, 0.5, 1.0 instead of 0, 0.5, 1.
+  function fixedFmt(ticks) {
+    const dec = (v) => { const s = String(+(+v).toPrecision(12)); return /e/i.test(s) ? 0 : (s.split('.')[1] || '').length; };
+    const d = Math.min(6, Math.max(0, ...ticks.map(dec)));
+    return (v) => (+v).toFixed(d);
   }
   function niceCustom(min, max, nticks) {
     const step = niceNum((max - min) / ((nticks || 6) - 1), true) || 1;
@@ -394,10 +586,7 @@ const Charts = (function () {
       else ticks = niceCustom(min, max, nticks);
     } else { const nt = niceTicks(dataLo, dataHi, nticks); min = nt.min; max = nt.max; ticks = nt.ticks; }
     if (cStep) { const stepped = ticksByStep(min, max, cStep); if (stepped.length) ticks = stepped; }
-    return { ticks, min, max, log: false, fmt: mkFmt(axis), frac: (v) => (v - min) / (max - min) };
-  }
-  function makeYScale(f, lo, hi, nticks, axis) {
-    return withY(f, axisScale(lo, hi, axis, nticks || 6));
+    return { ticks, min, max, log: false, fmt: axis.fixedDecimals && !axis.sci ? fixedFmt(ticks) : mkFmt(axis), frac: (v) => (v - min) / (max - min) };
   }
   // attach the pixel mapping to a scale built before its frame (column charts size the
   // frame from the data, so they choose the axis range first)
@@ -405,6 +594,10 @@ const Charts = (function () {
     sc.toY = (v) => f.y1 - sc.frac(v) * f.ph;
     return sc;
   }
+  // y of a bar's top or an error bar's end. A value a log axis cannot place (zero or below) goes
+  // past the bottom of the plot, where the clip hides it: the bar or whisker runs off the axis, as
+  // errorBarShape assumes, instead of writing NaN or Infinity into the SVG.
+  function yOrBelow(f, sc, v) { return sc.log && !(v > 0) ? f.y1 + f.ph + 50 : sc.toY(v); }
   function baseVal(sc) { return sc.log ? sc.min : Math.max(0, sc.min); } // bar/area baseline
 
   // ---- clip plot area + out-of-range notice ----
@@ -418,11 +611,13 @@ const Charts = (function () {
     if (t.logFail) lines.push('⚠ Log axis needs positive data — showing linear');
     if (t.log) lines.push(`⚠ ${t.log} non-positive value${t.log > 1 ? 's' : ''} omitted (log axis)`);
     if (t.out) lines.push(`⚠ ${t.out} value${t.out > 1 ? 's' : ''} outside axis range not shown`);
+    if (t.geo) lines.push(`⚠ Geometric mean needs positive values — not drawn for ${t.geo} group${t.geo > 1 ? 's' : ''}`);
+    if (t.noCI) lines.push(`⚠ Median 95% CI needs 6 or more values — not drawn for ${t.noCI} ${t.noCIof || 'group'}${t.noCI > 1 ? 's' : ''}`);
     return lines;
   }
-  function noticeSVG(f, t) {
-    const lines = noticeLines(t);
-    return lines.map((tx, i) => `<text x="${f.x0}" y="${f.H - 8 - (lines.length - 1 - i) * 13}" font-size="10.5" fill="#b45309">${esc(tx)}</text>`).join('');
+  function noticeSVG(f, t, ts) {
+    const lines = noticeLines(t), size = ts ? ts.noteSize : 10.5;
+    return lines.map((tx, i) => `<text x="${f.x0}" y="${f.H - 8 - (lines.length - 1 - i) * 13}" font-size="${size}" fill="#b45309">${esc(tx)}</text>`).join('');
   }
   // transparent per-category drag handles / drop targets (categorical charts).
   // tips[i], when given, adds hover-tooltip data-* attributes to that category's rect.
@@ -451,7 +646,77 @@ const Charts = (function () {
       bold: st.bold !== false,
       showLine: st.showLine !== false,
       lineWidth: st.lineWidth != null && isFinite(+st.lineWidth) ? +st.lineWidth : 1.2,
+      offsetPt: sigOffsetPt(st.offsetPt),                                                // every bracket, pt up (see sigShift)
     };
+  }
+  // ---- moving comparison brackets up or down ----
+  // opts.sigStyle.offsetPt moves every bracket and a comparison's own offsetPt (an entry
+  // of opts.sig) moves that one, in print points at 100 % size, positive up; the two add.
+  // A bracket never goes lower than SIG_FLOOR above the bars, error bars or whiskers it
+  // spans, and brackets stacked over it are pushed up to keep their spacing. Raised
+  // brackets get as much extra room above the plot (sigRaise), so nothing is cut off.
+  const SIG_OFFSET_PT = [-72, 72, 1];   // min, max, step
+  const SIG_FLOOR = 5;
+  function sigOffsetPt(v) {
+    if (v == null || v === '' || !isFinite(+v)) return 0;
+    return Math.min(SIG_OFFSET_PT[1], Math.max(SIG_OFFSET_PT[0], +v));
+  }
+  // How far one bracket moves up from its usual place, in viewBox units (0.75 pt each): the
+  // offset of every bracket, its own, and both together.
+  const allShift = (st) => st.offsetPt / 0.75;
+  const ownShift = (b) => sigOffsetPt(b && b.offsetPt) / 0.75;
+  function sigShift(st, b) { return allShift(st) + ownShift(b); }
+  // Extra top margin the raised brackets of a graph need (0 when none is raised): the offset of
+  // every bracket plus each one's own raise, since a raised bracket pushes the stack above it up.
+  function sigRaise(opts) {
+    const st = sigStyleOf(opts), shown = ((opts && opts.sig) || []).filter((b) => b && b.on !== false);
+    return Math.max(0, allShift(st)) + shown.reduce((r, b) => r + Math.max(0, ownShift(b)), 0);
+  }
+  // The bracket lines of a chart SVG, in drawing order: [{ path, k }] where `path` is the line's
+  // index among the SVG's <path> elements and k its comparison's index in opts.sig. It finds
+  // the bracket lines in markup that has lost its data-sig attributes.
+  function sigPaths(svg) {
+    const out = [];
+    let i = 0;
+    for (const m of String(svg).matchAll(/<path\b[^>]*>/g)) { const k = /\sdata-sig="(\d+)"/.exec(m[0]); if (k) out.push({ path: i, k: +k[1] }); i++; }
+    return out;
+  }
+  // ---- keeping a stack of brackets below the title ----
+  // Bar, dot and box charts stack every shown bracket one row above the last, starting just
+  // over the data, so three or more can climb into the title (or off the top of the canvas).
+  // sigFitTop draws the chart, and when its highest bracket label reaches past SIG_TOP_GAP
+  // under the title (or the canvas top) draws it again with that much more room on top
+  // (opts.sigFit, read by sigRoom). A taller margin shrinks the plot, so the data, and the
+  // brackets with them, come down by less than the added room: a few rounds settle it.
+  // Charts whose brackets already fit are drawn once and come out unchanged.
+  const SIG_TOP_GAP = 4;
+  let sigTopSink = null;   // set by sigFitTop for one build: the highest label's top edge
+  function noteSigTop(boxes) { if (sigTopSink && boxes.length) sigTopSink(Math.min(...boxes.map((b) => b.y0))); }
+  function sigTopLimit(opts) {
+    if (!opts || !opts.title) return SIG_TOP_GAP;
+    return 26 + textStyleOf(opts).titleSize * 0.22 + SIG_TOP_GAP;   // the title's baseline is y 26 (see open)
+  }
+  function sigFitTop(opts, build) {
+    opts = opts || {};
+    const limit = sigTopLimit(opts), outer = sigTopSink;
+    let extra = 0, svg = '';
+    try {
+      for (let round = 0; round < 4; round++) {
+        let top = Infinity;
+        sigTopSink = (y) => { top = y; };
+        svg = build(extra ? Object.assign({}, opts, { sigFit: extra }) : opts);
+        const over = limit - top;
+        if (!(over > 0.5)) break;
+        extra = Math.ceil(extra + over);
+      }
+    } finally { sigTopSink = outer; }
+    return svg;
+  }
+  // A builder's margin with that room added on top (charts that draw brackets only).
+  function sigRoom(margin, opts) {
+    // at most 40 % of the canvas, so extreme offsets can never leave no plot at all
+    const up = Math.min(sigRaise(opts) + ((opts && opts.sigFit) || 0), 0.4 * ((opts && opts.height) || 420));
+    return up > 0 ? Object.assign({}, margin, { top: margin.top + up }) : margin;
   }
   // resolve title / axis-label / tick-number font appearance from opts.fontStyle (issue #16).
   // Back-compatible: with no fontStyle set (older or freshly-loaded figures) this returns the
@@ -459,25 +724,82 @@ const Charts = (function () {
   // size" scales axis titles, category names and tick numbers together, but category text and
   // (especially) numeric ticks stay progressively smaller and are damped/capped so a large
   // label size enlarges the headings without crowding the plot with oversized numbers.
+  // The graph's typeface: a name from FigureSVG.FAMILIES. Unset (or a name this build does
+  // not know) draws Arial.
+  const FONT_FAMILIES = Object.keys(FigureSVG.FAMILIES);
+  function fontFamilyOf(opts) {
+    const f = opts && opts.fontStyle && opts.fontStyle.family;
+    return FONT_FAMILIES.includes(f) ? f : 'Arial';
+  }
   function textStyleOf(opts) {
     const st = (opts && opts.fontStyle) || {};
+    const bold = st.bold !== false;                                  // default bold → title 650 / axis 600 as before
+    const family = fontFamilyOf(opts);
+    const common = { titleWeight: bold ? 650 : 400, labelWeight: bold ? 600 : 400, bold, family, hideKey: !!(opts && opts.hideKey) };
+    // fontStyle.uniform gives every text element one size, so a single scale keeps all
+    // the text of a graph at that size.
+    if (st.uniform != null && isFinite(+st.uniform) && +st.uniform > 0) {
+      const u = Math.min(24, Math.max(6, +st.uniform));
+      return Object.assign({ titleSize: u, labelSize: u, catSize: u, tickSize: u, noteSize: u, legendSize: u, curveLegendSize: u, atRiskSize: u, annotationSize: u }, common);
+    }
     let titleSize = st.titleSize != null && isFinite(+st.titleSize) ? +st.titleSize : 15.5;
     let labelSize = st.labelSize != null && isFinite(+st.labelSize) ? +st.labelSize : 12.5;
     titleSize = Math.min(40, Math.max(8, titleSize));
     labelSize = Math.min(22, Math.max(7, labelSize));
-    const bold = st.bold !== false;                                  // default bold → title 650 / axis 600 as before
     const catSize = Math.max(7, labelSize - 0.5);                    // category / group names sit just under the axis title
     const tickSize = Math.max(7, Math.min(labelSize - 0.5, 11.5 + (labelSize - 12.5) * 0.6)); // numeric ticks: damped so they never dominate
-    return { titleSize, labelSize, catSize, tickSize, titleWeight: bold ? 650 : 400, labelWeight: bold ? 600 : 400, bold };
+    // fixed sizes of the smaller notes and keys (unchanged legacy values)
+    return Object.assign({ titleSize, labelSize, catSize, tickSize, noteSize: 10.5, legendSize: 11.5, curveLegendSize: 12, atRiskSize: 10, annotationSize: 11.5 }, common);
   }
+  // ---- mark sizes (issue: line thickness and point size) ----
+  // opts.markStyle holds author-chosen sizes in print points at 100 % size (1 viewBox
+  // unit = 0.75 pt). A missing key keeps each
+  // builder's own number, so graphs without markStyle render byte-identically.
+  // MARK_PT: [min, max, step] per key. MARK_FIELDS: the order and labels the ribbon shows.
+  const MARK_PT = { borderPt: [0.25, 4, 0.25], pointPt: [2, 14, 0.5], pointBorderPt: [0.25, 3, 0.25], errorPt: [0.25, 4, 0.25], linePt: [0.25, 6, 0.25], axisPt: [0.25, 4, 0.25] };
+  const MARK_FIELDS = [['borderPt', 'Bar and box border (pt)'], ['pointPt', 'Point size (pt)'], ['pointBorderPt', 'Point border (pt)'],
+    ['errorPt', 'Error bars (pt)'], ['linePt', 'Lines and curves (pt)'], ['axisPt', 'Axes (pt)']];
+  // Which sizes each chart type draws (the chart type ids of fromSpec).
+  const MARK_USES = {
+    bar: ['borderPt', 'pointPt', 'pointBorderPt', 'errorPt', 'axisPt'],
+    dot: ['pointPt', 'pointBorderPt', 'errorPt', 'axisPt'],
+    box: ['borderPt', 'pointPt', 'pointBorderPt', 'errorPt', 'axisPt'],
+    paired: ['pointPt', 'linePt', 'axisPt'],
+    xy: ['pointPt', 'pointBorderPt', 'linePt', 'axisPt'],
+    survival: ['linePt', 'axisPt'],
+    grouped: ['borderPt', 'errorPt', 'axisPt'],
+    'grouped-line': ['pointPt', 'pointBorderPt', 'errorPt', 'linePt', 'axisPt'],
+  };
+  // A stored markStyle, checked: known keys, in range, rounded to the step. null when empty.
+  function normalizeMarkStyle(m) {
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+    const out = {};
+    for (const key of Object.keys(MARK_PT)) {
+      const [min, max, step] = MARK_PT[key], v = m[key];
+      if (typeof v === 'number' && isFinite(v) && v >= min && v <= max) out[key] = Math.round(v / step) * step;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  // The chosen sizes in viewBox units (point: a radius); null = not chosen.
+  function markStyleOf(opts) {
+    const m = normalizeMarkStyle(opts && opts.markStyle) || {}, units = (v) => (v == null ? null : v / 0.75);
+    return { border: units(m.borderPt), point: m.pointPt == null ? null : m.pointPt / 2 / 0.75, pointBorder: units(m.pointBorderPt),
+      error: units(m.errorPt), line: units(m.linePt), axis: units(m.axisPt) };
+  }
+  // One width or radius: the builder's own number, or the chosen size times `ratio`
+  // (a companion element keeps its proportion to the main one).
+  function mw(chosen, base, ratio) { return chosen == null ? base : Math.round(chosen * (ratio || 1) * 100) / 100; }
+
   // Bar outline (issue #14). By default the border matches the fill color at the
   // builder's base width; opts.barBorder = { color, bold } lets the figure recolor
   // the stroke (e.g. black outlines) and/or thicken it. `fillCol` is the bar's fill,
   // `base` the builder's default stroke width. Returns a ready `stroke=… stroke-width=…`.
-  function barBorderOf(opts, fillCol, base) {
+  function barBorderOf(opts, fillCol, base, cap) {
     const b = (opts && opts.barBorder) || {};
     const color = b.color || fillCol;
-    const width = b.bold ? Math.max(base * 2.2, 2.6) : base;
+    const chosen = markStyleOf(opts).border;
+    // A chosen border wins over "Bold border". cap keeps legend swatches readable.
+    const width = chosen != null ? (cap ? Math.min(chosen, cap) : chosen) : b.bold ? Math.max(base * 2.2, 2.6) : base;
     return { color, width, attr: `stroke="${color}" stroke-width="${width.toFixed(2)}"` };
   }
   // Bar fill opacity (0 = see-through, 1 = solid). opts.barOpacity is the figure's
@@ -494,30 +816,121 @@ const Charts = (function () {
   function sigLabel(b, notation) {
     const p = b.p;
     if (p == null || isNaN(p)) return b.label != null ? String(b.label) : '';
-    if (notation === 'pvalue') return p < 0.0001 ? 'P < 0.0001' : p > 0.9999 ? 'P > 0.9999' : 'P = ' + (+p.toFixed(4));
-    if (notation === 'psummary') return p < 0.0001 ? 'P < 0.0001' : p < 0.001 ? 'P < 0.001' : p < 0.01 ? 'P < 0.01' : p < 0.05 ? 'P < 0.05' : 'ns';
+    if (notation === 'pvalue') return p < 0.0001 ? 'p < 0.0001' : p > 0.9999 ? 'p > 0.9999' : 'p = ' + (+p.toFixed(4));
+    if (notation === 'psummary') return p < 0.0001 ? 'p < 0.0001' : p < 0.001 ? 'p < 0.001' : p < 0.01 ? 'p < 0.01' : p < 0.05 ? 'p < 0.05' : 'ns';
     return p < 0.0001 ? '****' : p < 0.001 ? '***' : p < 0.01 ? '**' : p < 0.05 ? '*' : 'ns';
   }
 
   // significance brackets above plot. sig:[{i,j,label,p?,on?}] referencing x-centers cx[].
   // Entries with on===false are hidden (the graph's "Comparisons shown" list toggles them).
-  function sigBrackets(f, cx, topAt, sig, style) {
+  // Geometry of every shown bracket, used both to draw it and to keep points off its
+  // label: [{ b, x1, x2, y (tick feet), top (line), label, tx, ty (text anchor), box }].
+  // `marks` (optional), per column: the drawn markers as [{ y (centre), r (collision radius) }].
+  // A bracket sits above every marker drawn in the columns it spans.
+  function sigLayout(cx, topAt, sig, st, family, marks) {
     const shown = (sig || []).filter((b) => b.on !== false);
-    if (!shown.length) return '';
-    const st = style || sigStyleOf(null);
-    const weight = st.bold ? 600 : 400;
+    if (!shown.length) return [];
     const h = 6, gap = st.fontSize + 9.5;   // stack spacing tracks text size (22 at the default)
-    let s = '', level = 0;
+    const out = [];
+    let level = 0;
     const baseY = Math.min(...topAt) - 14;
+    let above = Infinity;   // the highest bracket so far: the next one keeps a row above it
     shown.forEach((b) => {
       const x1 = cx[b.i], x2 = cx[b.j];
       if (x1 == null || x2 == null) return;
-      const y = baseY - level * gap;
-      if (st.showLine) s += `<path d="M${x1} ${y} L${x1} ${y - h} L${x2} ${y - h} L${x2} ${y}" fill="none" stroke="${st.color}" stroke-width="${st.lineWidth}"/>`;
-      s += `<text x="${(x1 + x2) / 2}" y="${y - h - 4}" text-anchor="middle" font-size="${st.fontSize}" font-weight="${weight}" fill="${st.color}">${esc(sigLabel(b, st.notation))}</text>`;
+      // its usual row moved by the offset of every bracket, held above what it spans and a
+      // row above the brackets under it (which may push it up); then its own offset moves it
+      // from there, under the same two limits, so each nudge shows. Unmoved brackets keep their row.
+      const lo = Math.min(b.i, b.j), hi = Math.max(b.i, b.j);
+      const floor = Math.min(...topAt.slice(lo, hi + 1)) - SIG_FLOOR;
+      const hold = (v) => { if (v > floor) v = floor; if (v > above - gap + 1e-9) v = above - gap; return v; };
+      // a row at or under the highest point of the columns it spans is raised above that point
+      // first; the offsets then move it from there (so a bracket can still be lowered on
+      // purpose). Rows already above the points take the same path as a graph without points.
+      const row = hold(baseY - level * gap), clear = overMarks(row, marks, lo, hi);
+      let y = clear < row ? hold(clear - allShift(st)) : hold(baseY - level * gap - allShift(st));
+      const own = ownShift(b);
+      if (own) y = hold(y - own);
+      above = Math.min(above, y);
+      const label = sigLabel(b, st.notation), tx = (x1 + x2) / 2, ty = y - h - 4;
+      out.push({ b, k: sig.indexOf(b), x1, x2, y, top: y - h, label, tx, ty, box: sigTextBox(label, tx, ty, st, family) });
       level++;
     });
+    return out;
+  }
+  // Room kept between a bracket's tick feet and the highest data point under it (viewBox units).
+  const SIG_POINT_GAP = 6;
+  // The tick-feet y, at or above `y`, that clears every marker drawn in columns lo..hi by
+  // SIG_POINT_GAP. Only y is tested: points are placed sideways after the brackets, so their
+  // x is not known yet.
+  function overMarks(y, marks, lo, hi) {
+    if (!marks) return y;
+    let top = Infinity;
+    for (let c = lo; c <= hi; c++) (marks[c] || []).forEach((m) => { if (m && isFinite(m.y) && isFinite(m.r)) top = Math.min(top, m.y - m.r); });
+    return Math.min(y, top - SIG_POINT_GAP);
+  }
+  // Markers a column draws, for overMarks: values the axis cannot show (clipped by a
+  // custom range, or ≤ 0 on a log axis) are not drawn and do not count.
+  function drawnMarks(values, sc, rOf) {
+    const out = [];
+    values.forEach((v, vi) => {
+      if ((sc.log && !(v > 0)) || v < sc.min - 1e-9 || v > sc.max + 1e-9) return;
+      const y = sc.toY(v);
+      if (isFinite(y)) out.push({ y, r: rOf(vi) });
+    });
+    return out;
+  }
+  // Rectangle a comparison label's text covers (centred on x, baseline y): its measured
+  // width by the font size (0.78 above the baseline, 0.22 below), plus 2 px all round.
+  function sigTextBox(label, x, y, st, family) {
+    const w = textWidth(label, st.fontSize, st.bold, family), pad = 2;
+    return { x0: x - w / 2 - pad, x1: x + w / 2 + pad, y0: y - st.fontSize * 0.78 - pad, y1: y + st.fontSize * 0.22 + pad };
+  }
+  function sigBrackets(items, style) {
+    const st = style || sigStyleOf(null);
+    const weight = st.bold ? 600 : 400;
+    let s = '';
+    // data-sig: the comparison's index in opts.sig, so a click can pick a bracket
+    items.forEach(({ k, x1, x2, y, top, label, tx, ty }) => {
+      if (st.showLine) s += `<path d="M${x1} ${y} L${x1} ${top} L${x2} ${top} L${x2} ${y}" fill="none" stroke="${st.color}" stroke-width="${st.lineWidth}" data-sig="${k}"/>`;
+      s += `<text x="${tx}" y="${ty}" text-anchor="middle" font-size="${st.fontSize}" font-weight="${weight}" fill="${st.color}" data-sig="${k}">${esc(label)}</text>`;
+    });
     return s;
+  }
+  // Grouped-bar brackets, in drawing order: [{ xL, xR, y (tick feet), label, tx, ty, box }].
+  // Each endpoint is one bar; a bracket joins two bars in the same category (columns within
+  // a row: {ca,ja,cb,jb} with ca===cb) or across categories (rows within a column, or any
+  // cell vs any cell). Legacy figures used {cat,ja,jb}. The bracket clears every bar under
+  // its span (not just the two endpoints) and its points (ptTop), and brackets that overlap
+  // in x are stacked upward so multiple comparisons stay legible.
+  function groupedSigLayout(sig, barX, cs, ptTop, sc, st, sigRow, family) {
+    const errTop = (i, j) => { const c = cs[i] && cs[i][j]; return !c || c.empty ? null : sc.toY(c.hi !== undefined ? Math.max(c.m, c.hi) : c.m + Math.max(0, c.err)); };
+    const barTop = (i, j) => { const top = errTop(i, j); if (top == null) return null; const pt = ptTop[i] && ptTop[i][j]; return isFinite(pt) ? Math.min(top, pt) : top; };
+    const brackets = [];
+    (sig || []).filter((g) => g.on !== false).forEach((g) => {
+      const iA = g.ca != null ? g.ca : g.cat, iB = g.cb != null ? g.cb : g.cat;
+      const rowA = barX[iA], rowB = barX[iB];
+      if (!rowA || !rowB || rowA[g.ja] == null || rowB[g.jb] == null) return;
+      const xL = Math.min(rowA[g.ja], rowB[g.jb]), xR = Math.max(rowA[g.ja], rowB[g.jb]);
+      let clear = Infinity, bars = Infinity;
+      barX.forEach((row, i) => row.forEach((bx, j) => { if (bx >= xL - 0.5 && bx <= xR + 0.5) { const ty = barTop(i, j); if (ty != null) { clear = Math.min(clear, ty); bars = Math.min(bars, errTop(i, j)); } } }));
+      if (!isFinite(clear)) clear = bars = sc.toY(baseVal(sc));
+      // moved by the offset of every bracket, never lower than just above the bars and error bars it spans
+      brackets.push({ g, k: sig.indexOf(g), xL, xR, floor: bars - SIG_FLOOR, base: Math.min(clear - 12 - allShift(st), bars - SIG_FLOOR) });
+    });
+    brackets.sort((p, q) => (p.xR - p.xL) - (q.xR - q.xL)); // narrow brackets sit low; wider ones stack above
+    const placed = [];
+    return brackets.map((bk) => {
+      // a row above the brackets under it, never below its floor; then its own offset moves it
+      // from there under the same limits, so each nudge shows
+      const hold = (v) => { placed.forEach((p) => { if (bk.xR >= p.xL - 0.5 && bk.xL <= p.xR + 0.5) v = Math.min(v, p.y - sigRow); }); return Math.min(v, bk.floor); };
+      let y = hold(bk.base);
+      const own = ownShift(bk.g);
+      if (own) y = hold(y - own);
+      placed.push({ xL: bk.xL, xR: bk.xR, y });
+      const label = sigLabel(bk.g, st.notation), tx = (bk.xL + bk.xR) / 2, ty = y - 8;
+      return { k: bk.k, xL: bk.xL, xR: bk.xR, y, label, tx, ty, box: sigTextBox(label, tx, ty, st, family) };
+    });
   }
 
   // Width of a categorical mark (bar / box / point cloud) within its per-category
@@ -545,9 +958,14 @@ const Charts = (function () {
   function compactSpacing(opts) { return !(opts && (opts.compactSpacing === false || +opts.width > 0)); }
   // Approximate rendered width (px) of `str` in the figure font. Builders also run
   // without a DOM (exports, Node tests), so this uses Helvetica/Arial advance widths
-  // grouped into a few classes, rounded up; bold text is about 7% wider.
-  function textWidth(str, size, bold) {
+  // grouped into a few classes, rounded up; bold text is about 7% wider. Courier New
+  // is monospaced (0.6 em a character); Georgia and Verdana are scaled from Arial by
+  // their measured average widths (about 1.04–1.13 and 1.13–1.21, regular–bold), rounded
+  // up; Times New Roman is narrower than Arial, so Arial's widths leave it room.
+  const FAMILY_WIDTH = { 'Georgia': 1.12, 'Verdana': 1.2 };
+  function textWidth(str, size, bold, family) {
     let em = 0;
+    if (family === 'Courier New') return [...String(str == null ? '' : str)].length * 0.6 * size * (bold ? 1.07 : 1);
     for (const ch of String(str == null ? '' : str)) {
       if ('iljI.,:;!|\''.includes(ch)) em += 0.25;
       else if ('ftr ()[]-/'.includes(ch)) em += 0.34;
@@ -556,13 +974,13 @@ const Charts = (function () {
       else if (ch.charCodeAt(0) < 128) em += 0.57;    // lowercase, digits, other ASCII
       else em += 0.8;                                 // µ, ±, ⚠ and other symbols
     }
-    return em * size * (bold ? 1.07 : 1);
+    return em * size * (bold ? 1.07 : 1) * (FAMILY_WIDTH[family] || 1);
   }
   // Slot a column of markers needs so near-equal values can sit side by side: points
   // within half a diameter of one another in y are packed one diameter apart outward
   // from the centre, and columnReach keeps a marker radius plus 2 px inside the slot.
-  // Beside the column's error bar (`bar`, in the same y units) a row instead starts
-  // on both sides of the whisker's keep-out and packs outward from there.
+  // Beside the column's error bar (`bar`, in the same y units; only when points go beside
+  // it) a row instead starts on both sides of the whisker's keep-out and packs outward.
   // ys: pixel offsets (non-finite = not drawn); r: the column's largest marker radius.
   function swarmSlot(ys, r, bar) {
     const d = 2 * r + SWARM_GAP, s = ys.filter((y) => isFinite(y)).sort((a, b) => a - b);
@@ -578,16 +996,17 @@ const Charts = (function () {
   // names don't collide and so each entry of `swarm` (a column's slot need) fits.
   function compactSlot(base, labels, ts, swarm) {
     let slot = base;
-    labels.forEach((name) => { slot = Math.max(slot, textWidth(name, ts.catSize) + 10); });
+    labels.forEach((name) => { slot = Math.max(slot, textWidth(name, ts.catSize, false, ts.family) + 10); });
     (swarm || []).forEach((w) => { slot = Math.max(slot, w); });
     return slot;
   }
   // Least plot width the bottom-row notes need: warnings run right from the plot's
   // left edge and the key (e.g. "mean ± SEM") ends at its right edge, so together
   // they must fit across the plot; a key alone may overhang into the left margin.
-  function bottomRowPlot(m, keyText, t) {
-    const key = keyText ? textWidth(keyText, 10.5) : 0;
-    const warn = noticeLines(t).reduce((w, line) => Math.max(w, textWidth(line, 10.5)), 0);
+  function bottomRowPlot(m, keyText, t, size, family) {
+    size = size || 10.5;
+    const key = keyText ? textWidth(keyText, size, false, family) : 0;
+    const warn = noticeLines(t).reduce((w, line) => Math.max(w, textWidth(line, size, false, family)), 0);
     return warn ? warn + (key ? key + 12 : 0) : key - m.left + 8;
   }
   // Frame for a categorical chart (bar, dot, box, grouped bar). With compact spacing
@@ -604,181 +1023,306 @@ const Charts = (function () {
     const padL = Math.floor(extra / 2);
     return frame(Object.assign(base, { width: w + extra, padL, margin: Object.assign({}, m, { left: m.left + padL, right: m.right + extra - padL }) }));
   }
-  function titleRoom(title, ts) { return title ? textWidth(title, ts.titleSize, ts.bold) + 24 : 0; }
+  function titleRoom(title, ts) { return title ? textWidth(title, ts.titleSize, ts.bold, ts.family) + 24 : 0; }
+
+  // ---- slanted category names (opts.xLabelAngle === 45) ----
+  // The chart types whose x axis carries category names; only these slant them.
+  const SLANT_CHARTS = ['bar', 'dot', 'box', 'paired', 'grouped', 'grouped-line'];
+  // Chart types that draw a key naming each data set (opts.showLegend false hides it; absent = shown).
+  const LEGEND_CHARTS = ['grouped', 'grouped-line', 'survival'];
+  // Chart types with two factors: the table's rows along the x axis and its column groups as the series
+  // (colours, legend). opts.swapFactors (true; absent = as in the table) swaps them (groupedAsDrawn).
+  const SWAP_CHARTS = ['grouped', 'grouped-line'];
+  const SLANT_C = Math.SQRT1_2;          // cos 45° = sin 45°
+  const SLANT_ASC = 0.92, SLANT_DESC = 0.22, SLANT_PAD = 2;   // Arial line box above / below the baseline (em), edge pad
+  // A set width keeps at least this much plot while its left margin grows for slanted names; the margin
+  // the drawing then reports makes the smallest-size hint grow until the names fit.
+  const SLANT_MIN_PLOT = 1;
+  const slanted = (opts) => !!opts && opts.xLabelAngle === 45;
+  // Where a slanted name ends: just under its tick, the middle of its end on the tick's line.
+  function slantAnchor(x, y1, size) { return { x: +(x + 0.25 * size).toFixed(2), y: +(y1 + 6 + 0.55 * size).toFixed(2) }; }
+  // A category name under the x axis at x. Level: the markup every builder drew before.
+  // Slanted: turned 45° about its end, reading upward to the right; size and weight unchanged.
+  function catText(opts, x, y1, size, attrs, body) {
+    if (!slanted(opts)) return `<text x="${x}" y="${y1 + 18}" text-anchor="middle" font-size="${size}"${attrs}>${body}</text>`;
+    const a = slantAnchor(x, y1, size);
+    return `<text transform="translate(${a.x},${a.y}) rotate(-45)" text-anchor="end" font-size="${size}"${attrs}>${body}</text>`;
+  }
+  // Room slanted names need, or null when level: `bottom` extra units below the plot for the
+  // longest name, `reach` how far the first name runs left of its tick.
+  function slantRoom(opts, names, size, bold, family) {
+    if (!slanted(opts) || !names.length) return null;
+    // A name retyped in a figure (opts.slantRoomText: { name: words }) gets room for the longer of the two.
+    const own = (n) => { const t = opts.slantRoomText && Object.prototype.hasOwnProperty.call(opts.slantRoomText, n) ? String(opts.slantRoomText[n]) : null; return t != null && textWidth(t, size, bold, family) > textWidth(n, size, bold, family) ? t : n; };
+    names = names.map((n) => own(String(n)));
+    const len = (s) => textWidth(s, size, bold, family);
+    const depth = 6 + 0.55 * size + SLANT_C * (Math.max(...names.map(len)) + SLANT_DESC * size);
+    return { bottom: Math.max(0, Math.ceil(depth + SLANT_PAD - (18 + SLANT_DESC * size))),
+      reach: names.map((n) => SLANT_C * (len(n) + SLANT_ASC * size) - 0.25 * size + SLANT_PAD) };
+  }
+  // Options whose canvas is taller by the slanted names' room when the height is automatic (no
+  // opts.height, or opts.slantAutoHeight), so the plot
+  // keeps its height. An explicit height keeps the canvas and gives the plot less.
+  function slantHeight(opts, room) {
+    if (!room || (+opts.height > 0 && !opts.slantAutoHeight)) return opts;
+    return Object.assign({}, opts, { height: (+opts.height > 0 ? +opts.height : 420) + room.bottom });
+  }
+  // A margin with the slanted names' room added below the plot.
+  function slantMargin(margin, room) {
+    if (!room) return margin;
+    return Object.assign({}, margin, { bottom: (margin && margin.bottom != null ? margin.bottom : 64) + room.bottom });
+  }
+  // Frame make(margin) again with a wider left margin until every name (its tick at ticks(f)[i])
+  // stays on the canvas. Level names: one call, as before.
+  function slantFrame(make, margin, room, ticks) {
+    let f = make(margin);
+    for (let round = 0; room && round < 8; round++) {
+      const xs = ticks(f), short = Math.max(...room.reach.map((r, i) => r - (xs[i] == null ? Infinity : xs[i])));
+      if (!(short > 0.01)) break;
+      const wider = Object.assign({}, margin, { left: margin.left + Math.ceil(short) }), g = make(wider);
+      // A set width too narrow for the names keeps some plot (SLANT_MIN_PLOT); the Checks then say they run off.
+      if (g.pw < SLANT_MIN_PLOT) { f = make(margin); break; }
+      margin = wider; f = g;
+    }
+    if (room) f.slantDrop = room.bottom;
+    return f;
+  }
 
   // ---- 1. bar chart with error bars ----
-  function barChart(groups, opts = {}) {
+  function barChart(groups, opts = {}) { return sigFitTop(opts, (o) => barChartOnce(groups, o)); }
+  function barChartOnce(groups, opts = {}) {
     opts = opts || {};
+    const mk = markStyleOf(opts);
     const colors = opts.colors || PALETTE;
     const errType = opts.errorType || 'sem';
+    // "Geometric mean only": bars to the geometric mean, no error bar. A group with a zero or
+    // negative value has none, so it gets no bar (a notice says so).
+    const geo = errType === 'geomean';
+    // A median choice: bars to the median, and the bar between its own ends (medianStat).
+    const med = isMedianError(errType);
     const stats = groups.map((g) => {
-      const m = mean(g.values), s = sd(g.values), se = sem(g.values);
-      let err = errType === 'sd' ? s : errType === 'ci95' ? tcrit95(g.values.length - 1) * se : errType === 'none' ? 0 : se;
+      if (med) { const ms = medianStat(g.values, errType); return { name: g.name, m: ms.m, err: 0, lo: ms.lo, hi: ms.hi, none: ms.none, values: g.values, ids: g.ids }; }
+      const m = geo ? gmean(g.values) : mean(g.values), s = sd(g.values), se = sem(g.values);
+      let err = errType === 'sd' ? s : errType === 'ci95' ? tcrit95(g.values.length - 1) * se : errType === 'none' || geo ? 0 : se;
       return { name: g.name, m, err, values: g.values, ids: g.ids };
     });
     const yAx = opts.yAxis || {};
-    const hi = Math.max(...stats.map((s) => s.m + s.err), ...groups.flatMap((g) => opts.showPoints ? g.values : []));
-    const dmin = Math.min(0, ...stats.map((s) => s.m - s.err), ...groups.flatMap((g) => opts.showPoints ? g.values : []));
+    const drawn = geo ? stats.filter((st) => isFinite(st.m)) : stats;
+    const hi0 = Math.max(...drawn.map((s) => upperEnd(s)), ...groups.flatMap((g) => opts.showPoints ? g.values : []));
+    const hi = geo && !isFinite(hi0) ? 1 : hi0;
+    const dmin = Math.min(0, ...drawn.map((s) => lowerEnd(s)), ...groups.flatMap((g) => opts.showPoints ? g.values : []));
     const scale = axisScale(dmin, hi * 1.08, yAx, 6);
-    const t = { log: 0, out: 0, logFail: yAx.log && !scale.log };
-    stats.forEach((st) => tally(opts.showPoints ? st.values : [st.m], scale, t));
+    const t = { log: 0, out: 0, logFail: yAx.log && !scale.log, geo: stats.length - drawn.length, noCI: stats.filter((st) => st.none).length };
+    stats.forEach((st) => tally(opts.showPoints ? st.values : isFinite(st.m) || !geo ? [st.m] : [], scale, t));
     const ts = textStyleOf(opts);
     const n = groups.length;
-    // error bar as an obstacle for the points: 7-px caps, half the 1.3-px stroke.
+    // the error bar as an obstacle, when points go beside it: 7-px caps, half the 1.3-px stroke.
     // `off` places an end the axis cannot show (≤ 0 on a log axis) below the plot.
-    const both = opts.errorBothSides !== false;
-    const barOf = (st, Y, off) => (st.err > 0 ? errorBarShape(Y, st.m, st.err, both, 7, 0.65, off) : null);
+    const both = opts.errorBothSides !== false, beside = besideErrorBar(opts);
+    const barOf = (st, Y, off) => (beside && hasBar(st) ? errorBarShape(Y, st.m, st.err, both, 7, mw(mk.error, 1.3) / 2, off, st.hi !== undefined ? [st.lo, st.hi] : undefined) : null);
     // compact layout: slots fit the bars, their names and (when shown) each point column
-    const f0 = frame(opts), upY = (v) => scale.frac(v) * f0.ph;
+    const sl = slantRoom(opts, stats.map((st) => st.name), ts.catSize, false, ts.family);   // slanted names: room, and no slot widened for them
+    opts = slantHeight(opts, sl);
+    const margin = yMargin(opts, slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), scale, ts);   // raised brackets get room
+    const f0 = frame(Object.assign({}, opts, { margin })), upY = (v) => scale.frac(v) * f0.ph;
     const swarm = opts.showPoints ? groups.map((g, i) => swarmSlot(g.values.map(upY),
-      g.values.reduce((r, _, vi) => Math.max(r, markerRadius(3.1, ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), 0.8)), 0),
+      g.values.reduce((r, _, vi) => Math.max(r, markerRadius(mw(mk.point, 3.1), ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), mw(mk.pointBorder, 0.8))), 0),
       barOf(stats[i], upY, -Infinity))) : [];
-    const f = columnFrame(opts, opts.margin, n, compactSlot(COL_SLOT, stats.map((st) => st.name), ts, swarm),
-      bottomRowPlot(f0.m, errLabel(errType), t), titleRoom(opts.title, ts));
+    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : stats.map((st) => st.name), ts, swarm),
+      bottomRowPlot(f0.m, ts.hideKey ? '' : errLabel(errType), t, ts.noteSize, ts.family), titleRoom(opts.title, ts)), margin, sl, (fr) => stats.map((_, i) => fr.x0 + fr.pw / n * (i + 0.5)));
     const sc = withY(f, scale);
     const uid = ++_uid;
     const slot = f.pw / n, bw = slotWidth(opts, slot, 0.6, 58);
     const barFill = barOpacityOf(opts, opts.showPoints ? 0.5 : 0.82);   // by default, dim the bar when points overlay it so they read clearly
     let s = open(f, opts.title, ts);
     // zero line / y axis
-    s += yAxis(f, sc, opts.yLabel || 'Value', ts);
-    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
-    const cx = [], tops = [];
+    s += yAxis(f, sc, opts.yLabel || 'Value', ts, mk);
+    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
+    // brackets sit 14 px above the tallest error bar (or bar top) and above every point they
+    // span; their labels are laid out first so the points can keep off a lowered one
+    const cx = stats.map((_, i) => f.x0 + slot * i + slot / 2);
+    const tops = stats.map((st) => yOrBelow(f, sc, hasBar(st) ? upperEnd(st) : geo && !isFinite(st.m) ? Math.max(...st.values) : st.m));
+    const ptMarks = opts.showPoints ? stats.map((st, i) => drawnMarks(st.values, sc,
+      (vi) => markerRadius(mw(mk.point, 3.1), ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), mw(mk.pointBorder, 0.8)))) : null;
+    const sst = sigStyleOf(opts), sigs = sigLayout(cx, tops, opts.sig, sst, ts.family, ptMarks), boxes = sigs.map((g) => g.box);
+    noteSigTop(boxes);
     let marks = '';
     stats.forEach((st, i) => {
-      const x = f.x0 + slot * i + slot / 2;
-      cx.push(x);
-      const yTop = sc.toY(st.m), yBase = sc.toY(baseVal(sc));
+      const x = cx[i];
+      const yTop = yOrBelow(f, sc, st.m), yBase = sc.toY(baseVal(sc));
       const col = colors[i % colors.length];
-      marks += `<rect x="${x - bw / 2}" y="${Math.min(yTop, yBase)}" width="${bw}" height="${Math.abs(yBase - yTop)}" fill="${col}" fill-opacity="${barFill}" ${barBorderOf(opts, col, 1.2).attr} rx="1.5"/>`;
-      // error bar, drawn over the points: the layout keeps points beside the whisker,
-      // and where a slot is too narrow to, the whisker still reads through
+      if (!geo || isFinite(st.m)) marks += `<rect x="${x - bw / 2}" y="${Math.min(yTop, yBase)}" width="${bw}" height="${Math.abs(yBase - yTop)}" fill="${col}" fill-opacity="${barFill}" ${barBorderOf(opts, col, 1.2).attr} rx="1.5"/>`;
+      // error bar, drawn over the points: they sit on it (or beside it, when the graph asks),
+      // and the whisker reads through them
       let whisker = '';
-      if (st.err > 0) {
-        const yhi = sc.toY(st.m + st.err), ylo = sc.toY(st.m - st.err);
-        whisker += `<line x1="${x}" y1="${yhi}" x2="${x}" y2="${st.m >= 0 ? yTop : ylo}" stroke="#1c2733" stroke-width="1.3"/>`;
-        whisker += `<line x1="${x - 7}" y1="${yhi}" x2="${x + 7}" y2="${yhi}" stroke="#1c2733" stroke-width="1.3"/>`;
-        if (both) { whisker += `<line x1="${x}" y1="${yTop}" x2="${x}" y2="${ylo}" stroke="#1c2733" stroke-width="1.3"/>`; whisker += `<line x1="${x - 7}" y1="${ylo}" x2="${x + 7}" y2="${ylo}" stroke="#1c2733" stroke-width="1.3"/>`; }
-        tops.push(yhi);
-      } else tops.push(yTop);
+      if (hasBar(st)) {
+        const yhi = yOrBelow(f, sc, upperEnd(st)), ylo = yOrBelow(f, sc, lowerEnd(st));
+        whisker += `<line x1="${x}" y1="${yhi}" x2="${x}" y2="${st.m >= 0 ? yTop : ylo}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`;
+        whisker += `<line x1="${x - 7}" y1="${yhi}" x2="${x + 7}" y2="${yhi}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`;
+        if (both) { whisker += `<line x1="${x}" y1="${yTop}" x2="${x}" y2="${ylo}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`; whisker += `<line x1="${x - 7}" y1="${ylo}" x2="${x + 7}" y2="${ylo}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`; }
+      }
       // points
       if (opts.showPoints) {
         const seriesShape = (opts.markers && opts.markers[i]) || 'circle';
         let seed = i * 99 + 7;
-        const pts = st.values.map((v, vi) => { seed = (seed * 9301 + 49297) % 233280; const shape = ptShape(opts, i, vi, seriesShape); return { y: sc.toY(v), pref: (seed / 233280 - 0.5) * bw * 0.7, r: markerRadius(3.1, shape, 0.8), shape }; });
-        const offs = swarmOffsets(pts, bw * 0.35, columnReach(slot, pts), barOf(st, sc.toY, Infinity));
+        const pts = st.values.map((v, vi) => { seed = (seed * 9301 + 49297) % 233280; const shape = ptShape(opts, i, vi, seriesShape); return { y: sc.toY(v), pref: (seed / 233280 - 0.5) * bw * 0.7, r: markerRadius(mw(mk.point, 3.1), shape, mw(mk.pointBorder, 0.8)), shape }; });
+        const { xs: offs, faded } = clearOfLabels(pts, x, bw * 0.35, columnReach(slot, pts), barOf(st, sc.toY, Infinity), boxes);
         const pc = barPointColor(opts, col);   // points match their bar unless the figure sets a point colour
-        pts.forEach((pt, vi) => { const px = x + offs[vi], py = pt.y; marks += markerSVG(px, py, 3.1, pt.shape, { fill: pc, stroke: pc, fillOpacity: 1, strokeWidth: 0.8, attrs: ptAttrs(i, vi, px, py, pointTip(st.name, withId(st.ids && st.ids[vi], [['Value', rawNum(st.values[vi])]]))) }); });
+        pts.forEach((pt, vi) => { const px = x + offs[vi], py = pt.y; marks += markerSVG(px, py, mw(mk.point, 3.1), pt.shape, fadeOpt(faded[vi], { fill: pc, stroke: pc, fillOpacity: 1, strokeWidth: mw(mk.pointBorder, 0.8), attrs: ptAttrs(i, vi, px, py, pointTip(st.name, withId(st.ids && st.ids[vi], [['Value', rawNum(st.values[vi])]]))) })); });
       }
       marks += whisker;
       // x label (outside clip)
-      s += `<text x="${x}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.catSize}" fill="#1c2733">${esc(st.name)}</text>`;
+      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(st.name));
     });
     s += clipWrap(f, uid, marks);
-    s += sigBrackets(f, cx, tops, opts.sig, sigStyleOf(opts));
-    s += errLegend(f, errType);
-    s += noticeSVG(f, t);
+    s += sigBrackets(sigs, sst);
+    s += errLegend(f, errType, ts);
+    s += noticeSVG(f, t, ts);
     s += catHits(f, n, stats.map((st) => statTip(st.name, st.values)));
     s += '</svg>';
     return s;
   }
 
-  function errLabel(errType) { return { sd: 'mean ± SD', sem: 'mean ± SEM', ci95: 'mean ± 95% CI', none: 'mean' }[errType] || ''; }
-  function errLegend(f, errType) {
+  function errLabel(errType) { return { sd: 'mean ± SD', sem: 'mean ± SEM', ci95: 'mean ± 95% CI', none: 'mean', geomean: 'geometric mean',
+    median: 'median', 'median-iqr': 'median with IQR', 'median-range': 'median with range', 'median-ci95': 'median with 95% CI' }[errType] || ''; }
+  function errLegend(f, errType, ts) {
     const label = errLabel(errType);
-    if (!label) return '';
-    return `<text x="${f.x1}" y="${f.H - 8}" text-anchor="end" font-size="10.5" fill="#8696a7">${label}</text>`;
+    if (!label || (ts && ts.hideKey)) return '';
+    return `<text x="${f.x1}" y="${f.H - 8}" text-anchor="end" font-size="${ts ? ts.noteSize : 10.5}" fill="#8696a7">${label}</text>`;
   }
 
   function legendPosition(pos) { return ['right', 'left', 'top', 'bottom'].includes(pos) ? pos : 'right'; }
+  // The key is drawn unless the graph turns it off. A hidden key takes no room:
+  // its position reads 'none', so no margin is reserved on any side.
+  const legendShown = (opts) => !(opts && opts.showLegend === false);
+  const legendPlace = (opts) => (legendShown(opts) ? legendPosition(opts && opts.legendPosition) : 'none');
 
   // Keep the series key outside the plotting area by default so significance
   // brackets never compete with it. The graph controls can move it explicitly.
   // Each key entry mirrors what the series is drawn with: `symbols` (optional)
-  // gives, per series, the point symbol to draw ({ shape, color }) instead of the
-  // bar swatch, so the key matches the points on the figure.
+  // gives, per series, the point symbol to draw ({ shape, color, r, border }) instead of
+  // the bar swatch, so the key matches the points on the figure. r and border (optional)
+  // are the symbol's radius and outline width; without them the key keeps its own size.
   function chartLegend(f, names, colors, opts, fillOpacity, symbols) {
+    if (!legendShown(opts)) return '';
     const pos = legendPosition(opts && opts.legendPosition);
     const gap = 17;
     let x, y;
     if (pos === 'right') { x = f.x1 + 18; y = f.y0 + 12; }
     else if (pos === 'left') { x = 22 + (f.padL || 0); y = f.y0 + 12; }
     else if (pos === 'top') { x = f.x0; y = f.y0 - 12 - (names.length - 1) * gap; }
-    else { x = f.x1 - 118; y = f.y1 + 42; }
+    else { x = f.x1 - 118; y = f.y1 + 42 + (f.slantDrop || 0); }   // below slanted names too
     let s = `<g class="chart-legend" data-position="${pos}">`;
     names.forEach((name, i) => {
       const yy = y + i * gap, col = colors[i % colors.length];
       const sym = symbols && symbols[i];
-      if (sym) s += markerSVG(x + 6, yy - 2, 4.4, sym.shape, { fill: sym.color, stroke: sym.color, fillOpacity: 1, strokeWidth: 0.8, attrs: `class="legend-symbol" data-shape="${sym.shape}"` });
-      else s += `<rect x="${x}" y="${yy - 8}" width="12" height="12" fill="${col}" fill-opacity="${fillOpacity != null ? fillOpacity : 0.82}" ${barBorderOf(opts, col, 1).attr}/>`;
-      s += `<text x="${x + 18}" y="${yy + 2}" font-size="11.5" fill="#1c2733">${esc(name)}</text>`;
+      if (sym) s += markerSVG(x + 6, yy - 2, sym.r != null ? sym.r : 4.4, sym.shape, { fill: sym.color, stroke: sym.color, fillOpacity: 1, strokeWidth: sym.border != null ? sym.border : 0.8, attrs: `class="legend-symbol" data-shape="${sym.shape}"` });
+      else s += `<rect x="${x}" y="${yy - 8}" width="12" height="12" fill="${col}" fill-opacity="${fillOpacity != null ? fillOpacity : 0.82}" ${barBorderOf(opts, col, 1, 2).attr}/>`;
+      s += `<text x="${x + 18}" y="${yy + 2}" font-size="${textStyleOf(opts).legendSize}" fill="#1c2733">${esc(name)}</text>`;
     });
     return s + '</g>';
   }
 
   // ---- 2. column dot plot (individual points + mean/error line) ----
-  function dotPlot(groups, opts = {}) {
+  function dotPlot(groups, opts = {}) { return sigFitTop(opts, (o) => dotPlotOnce(groups, o)); }
+  function dotPlotOnce(groups, opts = {}) {
+    const mk = markStyleOf(opts);
     const colors = opts.colors || PALETTE;
     const errType = opts.errorType || 'sd';
+    // "Geometric mean only": the line marks the geometric mean and no error bar is drawn. A group
+    // with a zero or negative value has none, so it gets no line (a notice says so).
+    const geo = errType === 'geomean', noBar = errType === 'none' || errType === 'median' || geo;
+    // A median choice: the line marks the median, and the bar runs between its own ends (medianStat).
+    const ms = isMedianError(errType) ? groups.map((g) => medianStat(g.values, errType)) : null;
     const yAx = opts.yAxis || {};
     const all = groups.flatMap((g) => g.values);
     const scale = axisScale(Math.min(...all), Math.max(...all), yAx, 6);
-    const t = { log: 0, out: 0, logFail: yAx.log && !scale.log };
+    const t = { log: 0, out: 0, logFail: yAx.log && !scale.log, geo: geo ? groups.filter((g) => !isFinite(gmean(g.values))).length : 0, noCI: ms ? ms.filter((u) => u.none).length : 0 };
     groups.forEach((g) => tally(g.values, scale, t));
     const ts = textStyleOf(opts);
     const n = groups.length;
     const errOf = (v) => { const se = sem(v); return errType === 'sem' ? se : errType === 'ci95' ? tcrit95(v.length - 1) * se : sd(v); };
-    // error bar as an obstacle for the points: 8-px caps, half the 1.3-px stroke. The
-    // mean line spans the whole cloud, so it is left out (points may meet it).
-    const barOf = (g, Y, off) => (errType !== 'none' ? errorBarShape(Y, mean(g.values), errOf(g.values), true, 8, 0.65, off) : null);
+    // the error bar as an obstacle, when points go beside it: 8-px caps, half the 1.3-px stroke.
+    // The mean line spans the whole cloud, so it is left out (points may meet it).
+    const beside = besideErrorBar(opts);
+    const barOf = (g, Y, off, i) => (ms ? (beside && !noBar && hasBar(ms[i]) ? errorBarShape(Y, ms[i].m, 0, true, 8, mw(mk.error, 1.3) / 2, off, [ms[i].lo, ms[i].hi]) : null)
+      : beside && !noBar ? errorBarShape(Y, mean(g.values), errOf(g.values), true, 8, mw(mk.error, 1.3) / 2, off) : null);
     // compact layout: slots fit each point column and the category names
-    const f0 = frame(opts), upY = (v) => scale.frac(v) * f0.ph;
+    const sl = slantRoom(opts, groups.map((g) => g.name), ts.catSize, false, ts.family);
+    opts = slantHeight(opts, sl);
+    const margin = yMargin(opts, slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), scale, ts);   // raised brackets get room
+    const f0 = frame(Object.assign({}, opts, { margin })), upY = (v) => scale.frac(v) * f0.ph;
     const swarm = groups.map((g, i) => swarmSlot(g.values.map(upY),
-      g.values.reduce((r, _, vi) => Math.max(r, markerRadius(3.6, ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), 0.8)), 0),
-      barOf(g, upY, -Infinity)));
-    const f = columnFrame(opts, opts.margin, n, compactSlot(COL_SLOT, groups.map((g) => g.name), ts, swarm),
-      bottomRowPlot(f0.m, errLabel(errType), t), titleRoom(opts.title, ts));
+      g.values.reduce((r, _, vi) => Math.max(r, markerRadius(mw(mk.point, 3.6), ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), mw(mk.pointBorder, 0.8))), 0),
+      barOf(g, upY, -Infinity, i)));
+    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : groups.map((g) => g.name), ts, swarm),
+      bottomRowPlot(f0.m, ts.hideKey ? '' : errLabel(errType), t, ts.noteSize, ts.family), titleRoom(opts.title, ts)), margin, sl, (fr) => groups.map((_, i) => fr.x0 + fr.pw / n * (i + 0.5)));
     const sc = withY(f, scale);
     const uid = ++_uid;
     const slot = f.pw / n;
-    const spread = slotWidth(opts, slot, 0.5, 46);                 // horizontal extent of the jittered point cloud
+    const spread = slotWidth(opts, slot, 0.5, 46);                 // usual horizontal extent of the point cloud
     const customW = opts.barWidth != null && isFinite(+opts.barWidth) && +opts.barWidth > 0;
     const wm = customW ? Math.max(12, spread / 2) : 22;            // mean/median bar half-width brackets the cloud
     let s = open(f, opts.title, ts);
-    s += yAxis(f, sc, opts.yLabel || 'Value', ts);
-    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
-    const cx = [], tops = [];
+    s += yAxis(f, sc, opts.yLabel || 'Value', ts, mk);
+    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
+    // brackets sit above each column's upper error bar and above every point they span; their
+    // labels are laid out first so the points can keep off a lowered one
+    const cx = groups.map((_, i) => f.x0 + slot * i + slot / 2);
+    const tops = groups.map((g, i) => yOrBelow(f, sc, ms ? (!noBar && hasBar(ms[i]) ? ms[i].hi : Math.max(...g.values)) : !noBar ? mean(g.values) + errOf(g.values) : Math.max(...g.values)));
+    const ptMarks = groups.map((g, i) => drawnMarks(g.values, sc,
+      (vi) => markerRadius(mw(mk.point, 3.6), ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), mw(mk.pointBorder, 0.8))));
+    const sst = sigStyleOf(opts), sigs = sigLayout(cx, tops, opts.sig, sst, ts.family, ptMarks), boxes = sigs.map((g) => g.box);
+    noteSigTop(boxes);
     let marks = '';
     groups.forEach((g, i) => {
-      const x = f.x0 + slot * i + slot / 2; cx.push(x);
+      const x = cx[i];
       const col = colors[i % colors.length];
-      const m = mean(g.values), err = errOf(g.values);
+      const m = ms ? ms[i].m : geo ? gmean(g.values) : mean(g.values), err = errOf(g.values);
       const seriesShape = (opts.markers && opts.markers[i]) || 'circle';
       let seed = i * 131 + 17;
-      const pts = g.values.map((v, vi) => { seed = (seed * 9301 + 49297) % 233280; const shape = ptShape(opts, i, vi, seriesShape); return { y: sc.toY(v), pref: (seed / 233280 - 0.5) * spread, r: markerRadius(3.6, shape, 0.8), shape }; });
-      const offs = swarmOffsets(pts, spread / 2, columnReach(slot, pts), barOf(g, sc.toY, Infinity));
-      pts.forEach((pt, vi) => { const px = x + offs[vi], py = pt.y; marks += markerSVG(px, py, 3.6, pt.shape, { fill: col, stroke: col, fillOpacity: 0.78, strokeWidth: 0.8, attrs: ptAttrs(i, vi, px, py, pointTip(g.name, withId(g.ids && g.ids[vi], [['Value', rawNum(g.values[vi])]]))) }); });
-      // mean line + error
-      marks += `<line x1="${x - wm}" y1="${sc.toY(m)}" x2="${x + wm}" y2="${sc.toY(m)}" stroke="#1c2733" stroke-width="2"/>`;
-      if (errType !== 'none') {
-        marks += `<line x1="${x}" y1="${sc.toY(m - err)}" x2="${x}" y2="${sc.toY(m + err)}" stroke="#1c2733" stroke-width="1.3"/>`;
-        marks += `<line x1="${x - 8}" y1="${sc.toY(m + err)}" x2="${x + 8}" y2="${sc.toY(m + err)}" stroke="#1c2733" stroke-width="1.3"/>`;
-        marks += `<line x1="${x - 8}" y1="${sc.toY(m - err)}" x2="${x + 8}" y2="${sc.toY(m - err)}" stroke="#1c2733" stroke-width="1.3"/>`;
-        tops.push(sc.toY(m + err));
-      } else tops.push(sc.toY(Math.max(...g.values)));
-      s += `<text x="${x}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.catSize}" fill="#1c2733">${esc(g.name)}</text>`;
+      const pts = g.values.map((v, vi) => { seed = (seed * 9301 + 49297) % 233280; const shape = ptShape(opts, i, vi, seriesShape); return { y: sc.toY(v), pref: (seed / 233280 - 0.5) * spread, r: markerRadius(mw(mk.point, 3.6), shape, mw(mk.pointBorder, 0.8)), shape }; });
+      const { xs: offs, faded } = clearOfLabels(pts, x, spread / 2, columnReach(slot, pts), barOf(g, sc.toY, Infinity, i), boxes);
+      pts.forEach((pt, vi) => { const px = x + offs[vi], py = pt.y; marks += markerSVG(px, py, mw(mk.point, 3.6), pt.shape, fadeOpt(faded[vi], { fill: col, stroke: col, fillOpacity: 0.78, strokeWidth: mw(mk.pointBorder, 0.8), attrs: ptAttrs(i, vi, px, py, pointTip(g.name, withId(g.ids && g.ids[vi], [['Value', rawNum(g.values[vi])]]))) })); });
+      // mean (or median) line + error
+      const ym = yOrBelow(f, sc, m);
+      if (!geo || isFinite(m)) marks += `<line x1="${x - wm}" y1="${ym}" x2="${x + wm}" y2="${ym}" stroke="#1c2733" stroke-width="${mw(mk.error, 2, 2 / 1.3)}"/>`;
+      if (!noBar && (!ms || hasBar(ms[i]))) {
+        const ylo = yOrBelow(f, sc, ms ? ms[i].lo : m - err), yhi = yOrBelow(f, sc, ms ? ms[i].hi : m + err);
+        marks += `<line x1="${x}" y1="${ylo}" x2="${x}" y2="${yhi}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`;
+        marks += `<line x1="${x - 8}" y1="${yhi}" x2="${x + 8}" y2="${yhi}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`;
+        marks += `<line x1="${x - 8}" y1="${ylo}" x2="${x + 8}" y2="${ylo}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      }
+      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(g.name));
     });
     s += clipWrap(f, uid, marks);
-    s += sigBrackets(f, cx, tops, opts.sig, sigStyleOf(opts));
-    s += errLegend(f, errType);
-    s += noticeSVG(f, t);
+    s += sigBrackets(sigs, sst);
+    s += errLegend(f, errType, ts);
+    s += noticeSVG(f, t, ts);
     s += catHits(f, n);
     s += '</svg>';
     return s;
   }
 
   // ---- 3. box-and-whisker ----
-  function boxPlot(groups, opts = {}) {
+  // The box plot's five-number summary. Quartiles by linear interpolation between order statistics
+  // (rank 1 + (n - 1)p; Hyndman & Fan 1996, definition 7: the default of R's quantile(), NumPy's
+  // percentile(), Excel's QUARTILE.INC, ggplot2's and Matplotlib's box plots). Whiskers by Tukey's
+  // rule: to the most extreme values within 1.5 IQR of the box, and never into the box (no value
+  // between the box and its fence leaves that whisker at the box's edge, as ggplot2 and Matplotlib
+  // draw it); values beyond the fences are drawn one by one. (The error-bar choice "Median with
+  // interquartile range" uses Prism's rule instead: percentileOf.)
+  function boxSummary(values) {
+    const sorted = values.slice().sort((a, b) => a - b);
+    const q1 = quantile(sorted, 0.25), med = quantile(sorted, 0.5), q3 = quantile(sorted, 0.75);
+    const iqr = q3 - q1;
+    const lowF = q1 - 1.5 * iqr, highF = q3 + 1.5 * iqr;
+    const inl = sorted.filter((v) => v >= lowF && v <= highF);
+    return { q1, med, q3, lowF, highF, wlo: Math.min(q1, ...inl), whi: Math.max(q3, ...inl) };
+  }
+  function boxPlot(groups, opts = {}) { return sigFitTop(opts, (o) => boxPlotOnce(groups, o)); }
+  function boxPlotOnce(groups, opts = {}) {
+    const mk = markStyleOf(opts);
     const colors = opts.colors || PALETTE;
     const yAx = opts.yAxis || {};
     const all = groups.flatMap((g) => g.values);
@@ -787,45 +1331,49 @@ const Charts = (function () {
     groups.forEach((g) => tally(g.values, scale, t));
     const ts = textStyleOf(opts);
     const n = groups.length;
-    const f = columnFrame(opts, opts.margin, n, compactSlot(COL_SLOT, groups.map((g) => g.name), ts),
-      bottomRowPlot(frame(opts).m, BOX_KEY, t), titleRoom(opts.title, ts));
+    const sl = slantRoom(opts, groups.map((g) => g.name), ts.catSize, false, ts.family);
+    opts = slantHeight(opts, sl);
+    const margin = yMargin(opts, slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), scale, ts);   // raised brackets get room
+    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : groups.map((g) => g.name), ts),
+      bottomRowPlot(m, ts.hideKey ? '' : BOX_KEY, t, ts.noteSize, ts.family), titleRoom(opts.title, ts)), margin, sl, (fr) => groups.map((_, i) => fr.x0 + fr.pw / n * (i + 0.5)));
     const sc = withY(f, scale);
     const uid = ++_uid;
     const slot = f.pw / n, bw = slotWidth(opts, slot, 0.5, 48);
     let s = open(f, opts.title, ts);
-    s += yAxis(f, sc, opts.yLabel || 'Value', ts);
-    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
-    const cx = [], tops = [];
+    s += yAxis(f, sc, opts.yLabel || 'Value', ts, mk);
+    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
+    // five-number summaries first: brackets sit above each upper whisker and every outlier
+    // they span, and their labels are laid out before the outliers so those can keep off a lowered one
+    const summ = groups.map((g) => boxSummary(g.values));
+    const cx = groups.map((_, i) => f.x0 + slot * i + slot / 2), tops = summ.map((u) => sc.toY(u.whi));
+    const outR = markerRadius(mw(mk.point, 3), 'circle', mw(mk.pointBorder, 1.2, 1.5));   // the outliers drawn below
+    const ptMarks = groups.map((g, i) => drawnMarks(g.values.filter((v) => v < summ[i].lowF || v > summ[i].highF), sc, () => outR));
+    const sst = sigStyleOf(opts), sigs = sigLayout(cx, tops, opts.sig, sst, ts.family, ptMarks), boxes = sigs.map((g) => g.box);
+    noteSigTop(boxes);
     let marks = '';
     groups.forEach((g, i) => {
-      const x = f.x0 + slot * i + slot / 2; cx.push(x);
+      const x = cx[i];
       const col = colors[i % colors.length];
-      const sorted = g.values.slice().sort((a, b) => a - b);
-      const q1 = quantile(sorted, 0.25), med = quantile(sorted, 0.5), q3 = quantile(sorted, 0.75);
-      const iqr = q3 - q1;
-      const lowF = q1 - 1.5 * iqr, highF = q3 + 1.5 * iqr;
-      const inl = sorted.filter((v) => v >= lowF && v <= highF);
-      const wlo = Math.min(...inl), whi = Math.max(...inl);
-      marks += `<rect x="${x - bw / 2}" y="${sc.toY(q3)}" width="${bw}" height="${sc.toY(q1) - sc.toY(q3)}" fill="${col}" fill-opacity="0.18" stroke="${col}" stroke-width="1.5"/>`;
-      marks += `<line x1="${x - bw / 2}" y1="${sc.toY(med)}" x2="${x + bw / 2}" y2="${sc.toY(med)}" stroke="${col}" stroke-width="2.2"/>`;
-      marks += `<line x1="${x}" y1="${sc.toY(q3)}" x2="${x}" y2="${sc.toY(whi)}" stroke="${col}" stroke-width="1.3"/>`;
-      marks += `<line x1="${x}" y1="${sc.toY(q1)}" x2="${x}" y2="${sc.toY(wlo)}" stroke="${col}" stroke-width="1.3"/>`;
-      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(whi)}" x2="${x + bw / 4}" y2="${sc.toY(whi)}" stroke="${col}" stroke-width="1.3"/>`;
-      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(wlo)}" x2="${x + bw / 4}" y2="${sc.toY(wlo)}" stroke="${col}" stroke-width="1.3"/>`;
+      const { q1, med, q3, lowF, highF, wlo, whi } = summ[i];
+      marks += `<rect x="${x - bw / 2}" y="${sc.toY(q3)}" width="${bw}" height="${sc.toY(q1) - sc.toY(q3)}" fill="${col}" fill-opacity="0.18" stroke="${col}" stroke-width="${mw(mk.border, 1.5)}"/>`;
+      marks += `<line x1="${x - bw / 2}" y1="${sc.toY(med)}" x2="${x + bw / 2}" y2="${sc.toY(med)}" stroke="${col}" stroke-width="${mw(mk.error, 2.2, 2.2 / 1.3)}"/>`;
+      marks += `<line x1="${x}" y1="${sc.toY(q3)}" x2="${x}" y2="${sc.toY(whi)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      marks += `<line x1="${x}" y1="${sc.toY(q1)}" x2="${x}" y2="${sc.toY(wlo)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(whi)}" x2="${x + bw / 4}" y2="${sc.toY(whi)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(wlo)}" x2="${x + bw / 4}" y2="${sc.toY(wlo)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
       // outliers sit on the centre line unless near-equal ones would hide each other.
       // Walk value indices in sorted order (stable) so each outlier keeps its sample ID.
       const byValue = g.values.map((_, k) => k).sort((a, b) => g.values[a] - g.values[b]);
       const outl = byValue.filter((k) => g.values[k] < lowF || g.values[k] > highF)
-        .map((k) => ({ v: g.values[k], id: g.ids && g.ids[k], y: sc.toY(g.values[k]), pref: 0, r: markerRadius(3, 'circle', 1.2) }));
-      const outX = swarmOffsets(outl, bw / 4, columnReach(slot, outl));
-      outl.forEach((o, k) => { marks += `<circle class="box-outlier" cx="${(x + outX[k]).toFixed(2)}" cy="${o.y}" r="3" fill="none" stroke="${col}" stroke-width="1.2" ${hoverAttrs(x + outX[k], o.y, pointTip(g.name, withId(o.id, [['Outlier', rawNum(o.v)]])))}/>`; });
-      tops.push(sc.toY(whi));
-      s += `<text x="${x}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.catSize}" fill="#1c2733">${esc(g.name)}</text>`;
+        .map((k) => ({ v: g.values[k], id: g.ids && g.ids[k], y: sc.toY(g.values[k]), pref: 0, r: markerRadius(mw(mk.point, 3), 'circle', mw(mk.pointBorder, 1.2, 1.5)) }));
+      const { xs: outX, faded } = clearOfLabels(outl, x, bw / 4, columnReach(slot, outl), null, boxes);
+      outl.forEach((o, k) => { marks += `<circle class="box-outlier" cx="${(x + outX[k]).toFixed(2)}" cy="${o.y}" r="${mw(mk.point, 3)}" fill="none" stroke="${col}" stroke-width="${mw(mk.pointBorder, 1.2, 1.5)}"${faded[k] ? ` stroke-opacity="${SIG_FADE}" data-faded="1"` : ''} ${hoverAttrs(x + outX[k], o.y, pointTip(g.name, withId(o.id, [['Outlier', rawNum(o.v)]])))}/>`; });
+      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(g.name));
     });
     s += clipWrap(f, uid, marks);
-    s += sigBrackets(f, cx, tops, opts.sig, sigStyleOf(opts));
-    s += `<text x="${f.x1}" y="${f.H - 8}" text-anchor="end" font-size="10.5" fill="#8696a7">${esc(BOX_KEY)}</text>`;
-    s += noticeSVG(f, t);
+    s += sigBrackets(sigs, sst);
+    if (!ts.hideKey) s += `<text x="${f.x1}" y="${f.H - 8}" text-anchor="end" font-size="${ts.noteSize}" fill="#8696a7">${esc(BOX_KEY)}</text>`;
+    s += noticeSVG(f, t, ts);
     s += catHits(f, n);
     s += '</svg>';
     return s;
@@ -833,45 +1381,51 @@ const Charts = (function () {
 
   // ---- 4. paired before/after ----
   function pairedPlot(colA, colB, opts = {}) {
-    const f = frame(opts);
+    const mk = markStyleOf(opts);
     const pairs = [], pairRows = [];   // pairRows[k] = data row of pair k (for its sample ID)
     const n = Math.min(colA.length, colB.length);
     for (let i = 0; i < n; i++) if (colA[i] !== '' && colB[i] !== '' && !isNaN(+colA[i]) && !isNaN(+colB[i])) { pairs.push([+colA[i], +colB[i]]); pairRows.push(i); }
     const all = pairs.flat();
-    const sc = makeYScale(f, Math.min(...all), Math.max(...all), 6);
-    const xA = f.x0 + f.pw * 0.32, xB = f.x0 + f.pw * 0.68;
     const ts = textStyleOf(opts);
+    const scale = axisScale(Math.min(...all), Math.max(...all), null, 6);
+    const sl = slantRoom(opts, [opts.labelA || 'Before', opts.labelB || 'After'], ts.labelSize, ts.bold, ts.family);
+    opts = slantHeight(opts, sl);
+    const f = slantFrame((m) => frame(Object.assign({}, opts, { margin: m })), yMargin(opts, slantMargin(opts.margin, sl), scale, ts), sl, (fr) => [fr.x0 + fr.pw * 0.32, fr.x0 + fr.pw * 0.68]);
+    const sc = withY(f, scale);
+    const xA = f.x0 + f.pw * 0.32, xB = f.x0 + f.pw * 0.68;
     let s = open(f, opts.title, ts);
-    s += yAxis(f, sc, opts.yLabel || 'Value', ts);
-    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
+    s += yAxis(f, sc, opts.yLabel || 'Value', ts, mk);
+    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
     pairs.forEach(([a, b], k) => {
       const up = b >= a, d = b - a;
       // both ends of a pair show the whole pair: before, after and the change
       const tip = pointTip('Pair ' + (k + 1), withId(opts.rowIds && opts.rowIds[pairRows[k]], [[opts.labelA || 'Before', rawNum(a)], [opts.labelB || 'After', rawNum(b)], ['Change', (d > 0 ? '+' : '') + rawNum(d)]]));
-      s += `<line x1="${xA}" y1="${sc.toY(a)}" x2="${xB}" y2="${sc.toY(b)}" stroke="${up ? '#dc2626' : '#2563eb'}" stroke-width="1.1" stroke-opacity="0.55"/>`;
-      s += `<circle cx="${xA}" cy="${sc.toY(a)}" r="3.6" fill="#0d9488" ${hoverAttrs(xA, sc.toY(a), tip)}/>`;
-      s += `<circle cx="${xB}" cy="${sc.toY(b)}" r="3.6" fill="#7c3aed" ${hoverAttrs(xB, sc.toY(b), tip)}/>`;
+      s += `<line x1="${xA}" y1="${sc.toY(a)}" x2="${xB}" y2="${sc.toY(b)}" stroke="${up ? '#dc2626' : '#2563eb'}" stroke-width="${mw(mk.line, 1.1, 0.5)}" stroke-opacity="0.55"/>`;
+      s += `<circle cx="${xA}" cy="${sc.toY(a)}" r="${mw(mk.point, 3.6)}" fill="#0d9488" ${hoverAttrs(xA, sc.toY(a), tip)}/>`;
+      s += `<circle cx="${xB}" cy="${sc.toY(b)}" r="${mw(mk.point, 3.6)}" fill="#7c3aed" ${hoverAttrs(xB, sc.toY(b), tip)}/>`;
     });
-    s += `<text x="${xA}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${esc(opts.labelA || 'Before')}</text>`;
-    s += `<text x="${xB}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${esc(opts.labelB || 'After')}</text>`;
+    s += catText(opts, xA, f.y1, ts.labelSize, ` font-weight="${ts.labelWeight}" fill="#1c2733"`, esc(opts.labelA || 'Before'));
+    s += catText(opts, xB, f.y1, ts.labelSize, ` font-weight="${ts.labelWeight}" fill="#1c2733"`, esc(opts.labelB || 'After'));
     s += '</svg>';
     return s;
   }
 
   // ---- 5. XY scatter + regression ----
   function xyPlot(xs, ys, opts = {}) {
-    const f = frame(opts);
+    const mk = markStyleOf(opts);
     const yAx = opts.yAxis || {}, xAx = opts.xAxis || {};
-    const sc = makeYScale(f, Math.min(...ys), Math.max(...ys), 6, yAx);
+    const ts = textStyleOf(opts);
+    const scale = axisScale(Math.min(...ys), Math.max(...ys), yAx, 6);
+    const f = frame(Object.assign({}, opts, { margin: yMargin(opts, opts.margin, scale, ts) }));
+    const sc = withY(f, scale);
     const scx = (() => { const a = axisScale(Math.min(...xs), Math.max(...xs), xAx, 6); a.toX = (v) => f.x0 + a.frac(v) * f.pw; return a; })();
     const uid = ++_uid;
-    const ts = textStyleOf(opts);
     let s = open(f, opts.title, ts);
-    s += yAxis(f, sc, opts.yLabel || 'Y', ts);
+    s += yAxis(f, sc, opts.yLabel || 'Y', ts, mk);
     // x axis
-    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
-    scx.ticks.forEach((tk) => { const x = scx.toX(tk); if (x < f.x0 - 0.5 || x > f.x1 + 0.5) return; s += `<line x1="${x}" y1="${f.y1}" x2="${x}" y2="${f.y1 + 5}" stroke="#1c2733" stroke-width="1.1"/>`; s += `<text x="${x}" y="${f.y1 + 19}" text-anchor="middle" font-size="${ts.tickSize}" fill="#5b6b7b">${scx.fmt(tk)}</text>`; });
-    s += `<text x="${(f.x0 + f.x1) / 2}" y="${f.H - 14}" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${esc(opts.xLabel || 'X')}</text>`;
+    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
+    scx.ticks.forEach((tk) => { const x = scx.toX(tk); if (x < f.x0 - 0.5 || x > f.x1 + 0.5) return; s += `<line x1="${x}" y1="${f.y1}" x2="${x}" y2="${f.y1 + 5}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.1)}"/>`; s += `<text x="${x}" y="${f.y1 + 19}" text-anchor="middle" font-size="${ts.tickSize}" fill="#5b6b7b">${scx.fmt(tk)}</text>`; });
+    s += `<text x="${(f.x0 + f.x1) / 2}" y="${f.H - 14}" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${richLabel(opts.xLabel || 'X')}</text>`;
     let marks = '';
     // regression line + CI band
     if (opts.regression) {
@@ -889,7 +1443,7 @@ const Charts = (function () {
       band.forEach((p) => { up += ` L${p.x} ${p.yhi}`; });
       for (let k = band.length - 1; k >= 0; k--) up += ` L${band[k].x} ${band[k].ylo}`;
       marks += `<path d="${up} Z" fill="#0d9488" fill-opacity="0.12"/>`;
-      marks += `<line x1="${band[0].x}" y1="${band[0].y}" x2="${band[N].x}" y2="${band[N].y}" stroke="#0d9488" stroke-width="2"/>`;
+      marks += `<line x1="${band[0].x}" y1="${band[0].y}" x2="${band[N].x}" y2="${band[N].y}" stroke="#0d9488" stroke-width="${mw(mk.line, 2, 2 / 2.2)}"/>`;
     }
     // points
     const ptFill = opts.pointColor || '#2563eb', ptStroke = opts.pointColor || '#1d4ed8';
@@ -899,36 +1453,39 @@ const Charts = (function () {
       if ((scx.log && !(xs[i] > 0)) || (sc.log && !(ys[i] > 0))) { t.log++; continue; }
       if (xs[i] < scx.min - 1e-9 || xs[i] > scx.max + 1e-9 || ys[i] < sc.min - 1e-9 || ys[i] > sc.max + 1e-9) t.out++;
       const px = scx.toX(xs[i]), py = sc.toY(ys[i]);
-      const tip = pointTip('Point ' + (i + 1), withId(opts.pointIds && opts.pointIds[i], [[opts.xLabel || 'X', rawNum(xs[i])], [opts.yLabel || 'Y', rawNum(ys[i])]]));
-      marks += markerSVG(px, py, 3.8, ptShape(opts, 0, i, seriesShape), { fill: ptFill, stroke: ptStroke, fillOpacity: 0.75, strokeWidth: 0.8, attrs: ptAttrs(0, i, px, py, tip) });
+      const tip = pointTip('Point ' + (i + 1), withId(opts.pointIds && opts.pointIds[i], [[FigureSVG.plainText(opts.xLabel || 'X'), rawNum(xs[i])], [FigureSVG.plainText(opts.yLabel || 'Y'), rawNum(ys[i])]]));
+      marks += markerSVG(px, py, mw(mk.point, 3.8), ptShape(opts, 0, i, seriesShape), { fill: ptFill, stroke: ptStroke, fillOpacity: 0.75, strokeWidth: mw(mk.pointBorder, 0.8), attrs: ptAttrs(0, i, px, py, tip) });
     }
     s += clipWrap(f, uid, marks);
-    if (opts.annotation) s += `<text x="${f.x0 + 10}" y="${f.y0 + 14}" font-size="11.5" fill="#5b6b7b">${esc(opts.annotation)}</text>`;
-    s += noticeSVG(f, t);
+    if (opts.annotation) s += `<text x="${f.x0 + 10}" y="${f.y0 + 14}" font-size="${ts.annotationSize}" fill="#5b6b7b">${esc(opts.annotation)}</text>`;
+    s += noticeSVG(f, t, ts);
     s += '</svg>';
     return s;
   }
 
   // ---- 6. Kaplan-Meier survival ----
   function survivalPlot(curves, opts = {}) {
+    const mk = markStyleOf(opts);
     // curves: [{name, steps:[{time,S,lo,hi,censorOnly}], censorTimes:[], color}]
-    const f = frame(Object.assign({ margin: { top: 46, right: 24, bottom: 92, left: 66 } }, opts));
+    const ts = textStyleOf(opts);
+    // y axis 0..1; with numbers at risk the curve names keep the former 66 beside the axis
+    const yTicks = [0, 0.25, 0.5, 0.75, 1], yText = (p) => String(opts.percent ? p * 100 : p.toFixed(2)), yLabels = yTicks.map(yText);
+    const f = frame(Object.assign({ margin: { top: 46, right: 24, bottom: 92, left: Math.max(yAxisLeft(yLabels, ts), opts.atRisk ? 66 : 0) } }, opts));
     const colors = opts.colors || PALETTE;
     const maxT = Math.max(...curves.flatMap((c) => c.steps.map((s) => s.time)), 1);
     const xAx = Object.assign({}, opts.xAxis, { log: false }); // time axis: range + notation, no log
     const scx = (() => { const a = axisScale(0, maxT, xAx, 6); a.toX = (v) => f.x0 + a.frac(v) * f.pw; return a; })();
     const toY = (sv) => f.y1 - sv * f.ph;
     const uid = ++_uid;
-    const ts = textStyleOf(opts);
     let s = open(f, opts.title, ts);
     // y axis 0..1
-    s += `<line x1="${f.x0}" y1="${f.y0}" x2="${f.x0}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
-    for (let p = 0; p <= 1.0001; p += 0.25) { const y = toY(p); s += `<line x1="${f.x0 - 5}" y1="${y}" x2="${f.x0}" y2="${y}" stroke="#1c2733" stroke-width="1.1"/>`; s += `<text x="${f.x0 - 9}" y="${y + 4}" text-anchor="end" font-size="${ts.tickSize}" fill="#5b6b7b">${opts.percent ? p * 100 : p.toFixed(2)}</text>`; }
-    s += `<text transform="translate(16,${(f.y0 + f.y1) / 2}) rotate(-90)" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${esc(opts.yLabel || (opts.percent ? 'Percent survival' : 'Survival probability'))}</text>`;
+    s += `<line x1="${f.x0}" y1="${f.y0}" x2="${f.x0}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
+    yTicks.forEach((p) => { const y = toY(p); s += `<line x1="${f.x0 - 5}" y1="${y}" x2="${f.x0}" y2="${y}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.1)}"/>`; s += `<text x="${f.x0 - 9}" y="${y + 4}" text-anchor="end" font-size="${ts.tickSize}" fill="#5b6b7b">${yText(p)}</text>`; });
+    s += `<text transform="translate(${yTitleX(f, yLabels, ts)},${(f.y0 + f.y1) / 2}) rotate(-90)" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${richLabel(opts.yLabel || (opts.percent ? 'Percent survival' : 'Survival probability'))}</text>`;
     // x axis
-    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
-    scx.ticks.forEach((t) => { const x = scx.toX(t); if (x < f.x0 - 0.5 || x > f.x1 + 0.5) return; s += `<line x1="${x}" y1="${f.y1}" x2="${x}" y2="${f.y1 + 5}" stroke="#1c2733" stroke-width="1.1"/>`; s += `<text x="${x}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.tickSize}" fill="#5b6b7b">${scx.fmt(t)}</text>`; });
-    s += `<text x="${(f.x0 + f.x1) / 2}" y="${f.y1 + 40}" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${esc(opts.xLabel || 'Time')}</text>`;
+    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
+    scx.ticks.forEach((t) => { const x = scx.toX(t); if (x < f.x0 - 0.5 || x > f.x1 + 0.5) return; s += `<line x1="${x}" y1="${f.y1}" x2="${x}" y2="${f.y1 + 5}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.1)}"/>`; s += `<text x="${x}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.tickSize}" fill="#5b6b7b">${scx.fmt(t)}</text>`; });
+    s += `<text x="${(f.x0 + f.x1) / 2}" y="${f.y1 + 40}" text-anchor="middle" font-size="${ts.labelSize}" font-weight="${ts.labelWeight}" fill="#1c2733">${richLabel(opts.xLabel || 'Time')}</text>`;
     // curves (clipped to plot area)
     let cmarks = '';
     curves.forEach((c, ci) => {
@@ -952,22 +1509,22 @@ const Charts = (function () {
         let band = `M${up[0][0]} ${up[0][1]}`; up.forEach((p) => band += ` L${p[0]} ${p[1]}`); for (let k = dn.length - 1; k >= 0; k--) band += ` L${dn[k][0]} ${dn[k][1]}`;
         cmarks += `<path d="${band} Z" fill="${col}" fill-opacity="0.1"/>`;
       }
-      cmarks += `<path d="${path}" fill="none" stroke="${col}" stroke-width="2.2"/>`;
+      cmarks += `<path d="${path}" fill="none" stroke="${col}" stroke-width="${mw(mk.line, 2.2)}"/>`;
       // censor ticks
-      (c.censorTimes || []).forEach((t) => { const st = lastSAt(c.steps, t); const x = scx.toX(t), y = toY(st); cmarks += `<line x1="${x}" y1="${y - 4}" x2="${x}" y2="${y + 4}" stroke="${col}" stroke-width="1.6"/>`; });
+      (c.censorTimes || []).forEach((t) => { const st = lastSAt(c.steps, t); const x = scx.toX(t), y = toY(st); cmarks += `<line x1="${x}" y1="${y - 4}" x2="${x}" y2="${y + 4}" stroke="${col}" stroke-width="${mw(mk.line, 1.6, 1.6 / 2.2)}"/>`; });
     });
     s += clipWrap(f, uid, cmarks);
-    // legend
-    curves.forEach((c, ci) => { const col = c.color || colors[ci % colors.length]; const lx = f.x1 - 130, ly = f.y0 + 14 + ci * 18; s += `<line x1="${lx}" y1="${ly}" x2="${lx + 22}" y2="${ly}" stroke="${col}" stroke-width="2.6"/>`; s += `<text x="${lx + 28}" y="${ly + 4}" font-size="12" fill="#1c2733">${esc(c.name)}</text>`; });
+    // legend (unless hidden)
+    if (legendShown(opts)) curves.forEach((c, ci) => { const col = c.color || colors[ci % colors.length]; const lx = f.x1 - 130, ly = f.y0 + 14 + ci * 18; s += `<line x1="${lx}" y1="${ly}" x2="${lx + 22}" y2="${ly}" stroke="${col}" stroke-width="${mw(mk.line, 2.6, 2.6 / 2.2)}"/>`; s += `<text x="${lx + 28}" y="${ly + 4}" font-size="${ts.curveLegendSize}" fill="#1c2733">${esc(c.name)}</text>`; });
     // numbers at risk
     if (opts.atRisk) {
       const ly0 = f.y1 + 56;
-      s += `<text x="${f.x0 - 6}" y="${ly0}" text-anchor="end" font-size="10" fill="#8696a7">At risk</text>`;
+      s += `<text x="${f.x0 - 6}" y="${ly0}" text-anchor="end" font-size="${ts.atRiskSize}" fill="#8696a7">At risk</text>`;
       curves.forEach((c, ci) => {
         const col = c.color || colors[ci % colors.length];
         const y = ly0 + ci * 14;
-        s += `<text x="${f.x0 - 6}" y="${y + 14}" text-anchor="end" font-size="10" fill="${col}">${esc(c.name)}</text>`;
-        scx.ticks.forEach((t) => { if (scx.toX(t) < f.x0 - 0.5 || scx.toX(t) > f.x1 + 0.5) return; const nr = atRiskAt(c.steps, t, c.n0); s += `<text x="${scx.toX(t)}" y="${y + 14}" text-anchor="middle" font-size="10" fill="${col}">${nr}</text>`; });
+        s += `<text x="${f.x0 - 6}" y="${y + 14}" text-anchor="end" font-size="${ts.atRiskSize}" fill="${col}">${esc(c.name)}</text>`;
+        scx.ticks.forEach((t) => { if (scx.toX(t) < f.x0 - 0.5 || scx.toX(t) > f.x1 + 0.5) return; const nr = atRiskAt(c.steps, t, c.n0); s += `<text x="${scx.toX(t)}" y="${y + 14}" text-anchor="middle" font-size="${ts.atRiskSize}" fill="${col}">${nr}</text>`; });
       });
     }
     s += '</svg>';
@@ -979,6 +1536,7 @@ const Charts = (function () {
 
   // ---- 7. grouped bar (two-way): categories = rows, bars within = column groups ----
   function groupedBar(cells, rowNames, colNames, opts = {}) {
+    const mk = markStyleOf(opts);
     // significance brackets can stack (cross-cluster comparisons such as rows-within-column
     // or cell-vs-cell often overlap in x); reserve extra top headroom so the stack has room.
     // A single bracket fits the default margin, so that case is left pixel-identical.
@@ -986,148 +1544,154 @@ const Charts = (function () {
     const sigRow = gst.fontSize + 9;
     const nSig = (opts.sig || []).filter((g) => g.on !== false).length;
     const sigHead = nSig > 1 ? (nSig - 1) * sigRow : 0;
-    const lp = legendPosition(opts.legendPosition);
+    const lp = legendPlace(opts);
     const defaultMargin = {
       top: 46 + sigHead + (lp === 'top' ? colNames.length * 17 + 8 : 0),
       right: lp === 'right' ? 150 : 24,
       bottom: 64 + (lp === 'bottom' ? colNames.length * 17 + 18 : 0),
-      left: lp === 'left' ? 150 : 70,
     };
-    const margin = Object.assign(defaultMargin, opts.margin || {});
     const colors = opts.colors || PALETTE;
     const errType = opts.errorType || 'sem';
     const a = rowNames.length, b = colNames.length;
-    const stat = (v) => { const m = mean(v), se = sem(v), sdv = sd(v); let err = errType === 'sd' ? sdv : errType === 'ci95' ? tcrit95(v.length - 1) * se : errType === 'none' ? 0 : se; return { m, err }; };
+    // A median choice: bars to the median, and the bar between its own ends (medianStat).
+    const med = isMedianError(errType);
+    const stat = (v) => {
+      if (med) { const ms = medianStat(v, errType); return { m: ms.m, err: 0, lo: ms.lo, hi: ms.hi, none: ms.none }; }
+      const m = mean(v), se = sem(v), sdv = sd(v); let err = errType === 'sd' ? sdv : errType === 'ci95' ? tcrit95(v.length - 1) * se : errType === 'none' ? 0 : se; return { m, err };
+    };
     const showPts = !!opts.showPoints;   // individual replicates over each bar
     const cs = cells.map((row) => row.map((c) => (c && c.length) ? Object.assign(stat(c), { n: c.length, values: c }) : { m: 0, err: 0, empty: true }));
     let hi = 0, lo = 0;
-    cs.forEach((row) => row.forEach((c) => { if (!c.empty) { hi = Math.max(hi, c.m + c.err, ...(showPts ? c.values : [])); lo = Math.min(lo, c.m - c.err, ...(showPts ? c.values : [])); } }));
+    cs.forEach((row) => row.forEach((c) => { if (!c.empty) { hi = Math.max(hi, upperEnd(c), ...(showPts ? c.values : [])); lo = Math.min(lo, lowerEnd(c), ...(showPts ? c.values : [])); } }));
     const yAx = opts.yAxis || {};
     const scale = axisScale(Math.min(0, lo), hi * 1.08, yAx, 6);
-    const t = { log: 0, out: 0, logFail: yAx.log && !scale.log };
+    const t = { log: 0, out: 0, logFail: yAx.log && !scale.log, noCI: cs.reduce((k, row) => k + row.filter((c) => c.none).length, 0), noCIof: 'bar' };
     cs.forEach((row) => row.forEach((c) => { if (!c.empty) tally(showPts ? c.values : [c.m], scale, t); }));
     const ts = textStyleOf(opts);
+    // Slanted: the row names (the one row of names under the axis) turn; the series key stays level.
+    const sl = slantRoom(opts, rowNames, ts.catSize, false, ts.family);
+    opts = slantHeight(opts, sl);
+    const margin = yMargin(opts, slantMargin(sigRoom(Object.assign(defaultMargin, opts.margin || {}), opts), sl), scale, ts, lp === 'left' ? legendLeftRoom(colNames, ts) : 0);
     // compact layout: each row's cluster of b bars at full width (46 px per bar) with a
     // clear gap between clusters; a legend above the plot needs room for its longest name
-    const legendTop = lp === 'top' ? colNames.reduce((w, nm) => Math.max(w, textWidth(nm, 11.5)), 0) + 22 - margin.right : 0;
-    const f = columnFrame(opts, margin, a, compactSlot(Math.max(b * 46 / 0.82, b * 46 + 28), rowNames, ts),
-      Math.max(legendTop, bottomRowPlot(margin, errLabel(errType), t)), titleRoom(opts.title, ts));
+    const legendTop = lp === 'top' ? colNames.reduce((w, nm) => Math.max(w, textWidth(nm, 11.5, false, ts.family)), 0) + 22 - margin.right : 0;
+    const f = slantFrame((m) => columnFrame(opts, m, a, compactSlot(Math.max(b * 46 / 0.82, b * 46 + 28), sl ? [] : rowNames, ts),
+      Math.max(legendTop, bottomRowPlot(m, ts.hideKey ? '' : errLabel(errType), t, ts.noteSize, ts.family)), titleRoom(opts.title, ts)), margin, sl, (fr) => rowNames.map((_, i) => fr.x0 + fr.pw / a * (i + 0.5)));
     const sc = withY(f, scale);
     const uid = ++_uid;
     let s = open(f, opts.title, ts);
-    s += yAxis(f, sc, opts.yLabel || 'Value', ts);
-    s += `<line x1="${f.x0}" y1="${sc.toY(baseVal(sc))}" x2="${f.x1}" y2="${sc.toY(baseVal(sc))}" stroke="#1c2733" stroke-width="1.3"/>`;
+    s += yAxis(f, sc, opts.yLabel || 'Value', ts, mk);
+    s += `<line x1="${f.x0}" y1="${sc.toY(baseVal(sc))}" x2="${f.x1}" y2="${sc.toY(baseVal(sc))}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
     const slot = f.pw / a;
     const groupW = Math.min(slot * 0.82, b * 46);
     const barW = (groupW / b) * 0.8;
     const barX = []; // barX[i][j]
     const barFill = barOpacityOf(opts, showPts ? 0.5 : 0.82);   // by default, dim the bar when points overlay it
     const seriesShape = (j) => (opts.markers && opts.markers[j]) || 'circle';
-    const PT_R = 2.8, ptTop = [];   // ptTop[i][j]: highest drawn point of a bar (brackets clear it)
+    const PT_R = 2.8, ptTop = [], ptsOf = [];   // ptTop[i][j]: highest drawn point of a bar (brackets clear it)
+    // bar centres and point rows first (a point's y never moves), so the brackets can be
+    // placed before the points are drawn and the points can keep off their labels
+    for (let i = 0; i < a; i++) {
+      const cx0 = f.x0 + slot * i + slot / 2; barX[i] = []; ptTop[i] = []; ptsOf[i] = [];
+      for (let j = 0; j < b; j++) {
+        barX[i][j] = cx0 - groupW / 2 + groupW * (j + 0.5) / b;
+        const c = cs[i][j]; if (c.empty || !showPts) continue;
+        let seed = (i * b + j) * 99 + 7;
+        const shape = seriesShape(j);
+        const pts = c.values.map((v) => { seed = (seed * 9301 + 49297) % 233280; return { y: sc.toY(v), pref: (seed / 233280 - 0.5) * barW * 0.7, r: markerRadius(PT_R, shape, 0.8), shape }; });
+        ptsOf[i][j] = pts;
+        ptTop[i][j] = Math.min(...pts.map((pt) => pt.y).filter((y) => isFinite(y))) - PT_R * 1.5;
+      }
+    }
+    const sigs = groupedSigLayout(opts.sig, barX, cs, ptTop, sc, gst, sigRow, ts.family), boxes = sigs.map((g) => g.box);
     let marks = '';
     for (let i = 0; i < a; i++) {
-      const cx0 = f.x0 + slot * i + slot / 2; barX[i] = []; ptTop[i] = [];
+      const cx0 = f.x0 + slot * i + slot / 2;
       for (let j = 0; j < b; j++) {
-        const bx = cx0 - groupW / 2 + groupW * (j + 0.5) / b;
-        barX[i][j] = bx;
+        const bx = barX[i][j];
         const c = cs[i][j]; if (c.empty) continue;
         const col = colors[j % colors.length];
-        const yTop = sc.toY(c.m), yBase = sc.toY(baseVal(sc));
+        const yTop = yOrBelow(f, sc, c.m), yBase = sc.toY(baseVal(sc));
         marks += `<rect x="${bx - barW / 2}" y="${Math.min(yTop, yBase)}" width="${barW}" height="${Math.abs(yBase - yTop)}" fill="${col}" fill-opacity="${barFill}" ${barBorderOf(opts, col, 1.1).attr} rx="1.5"/>`;
-        // points sit under the error bar and slide sideways off its stem and caps, as in barChart
+        // points sit on the bar's centre line, under the error bar drawn after them (or beside it,
+        // when the graph asks), as in barChart
         if (showPts) {
-          const eb = c.err > 0 ? errorBarShape(sc.toY, c.m, c.err, true, 5, 0.6, Infinity) : null;
+          const eb = besideErrorBar(opts) && hasBar(c) ? errorBarShape(sc.toY, c.m, c.err, true, 5, 0.6, Infinity, c.hi !== undefined ? [c.lo, c.hi] : undefined) : null;
           const pc = barPointColor(opts, col);
-          let seed = (i * b + j) * 99 + 7;
-          const shape = seriesShape(j);
-          const pts = c.values.map((v) => { seed = (seed * 9301 + 49297) % 233280; return { y: sc.toY(v), pref: (seed / 233280 - 0.5) * barW * 0.7, r: markerRadius(PT_R, shape, 0.8), shape }; });
-          const offs = swarmOffsets(pts, barW * 0.35, columnReach(groupW / b, pts), eb);
-          pts.forEach((pt, vi) => { const px = bx + offs[vi]; marks += markerSVG(px, pt.y, PT_R, pt.shape, { fill: pc, stroke: pc, fillOpacity: 1, strokeWidth: 0.8, attrs: 'class="bar-point" ' + hoverAttrs(px, pt.y, pointTip(`${colNames[j]} · ${rowNames[i]}`, [['Value', rawNum(c.values[vi])]])) }); });
-          ptTop[i][j] = Math.min(...pts.map((pt) => pt.y).filter((y) => isFinite(y))) - PT_R * 1.5;
+          const pts = ptsOf[i][j];
+          const { xs: offs, faded } = clearOfLabels(pts, bx, barW * 0.35, columnReach(groupW / b, pts), eb, boxes);
+          pts.forEach((pt, vi) => { const px = bx + offs[vi]; marks += markerSVG(px, pt.y, PT_R, pt.shape, fadeOpt(faded[vi], { fill: pc, stroke: pc, fillOpacity: 1, strokeWidth: 0.8, attrs: 'class="bar-point" ' + hoverAttrs(px, pt.y, pointTip(`${colNames[j]} · ${rowNames[i]}`, [['Value', rawNum(c.values[vi])]])) })); });
         }
-        if (c.err > 0) {
-          const yhi = sc.toY(c.m + c.err), ylo = sc.toY(c.m - c.err);
-          marks += `<line x1="${bx}" y1="${yhi}" x2="${bx}" y2="${ylo}" stroke="#1c2733" stroke-width="1.2"/>`;
-          marks += `<line x1="${bx - 5}" y1="${yhi}" x2="${bx + 5}" y2="${yhi}" stroke="#1c2733" stroke-width="1.2"/>`;
-          marks += `<line x1="${bx - 5}" y1="${ylo}" x2="${bx + 5}" y2="${ylo}" stroke="#1c2733" stroke-width="1.2"/>`;
+        if (hasBar(c)) {
+          const yhi = yOrBelow(f, sc, upperEnd(c)), ylo = yOrBelow(f, sc, lowerEnd(c));
+          marks += `<line x1="${bx}" y1="${yhi}" x2="${bx}" y2="${ylo}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.2)}"/>`;
+          marks += `<line x1="${bx - 5}" y1="${yhi}" x2="${bx + 5}" y2="${yhi}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.2)}"/>`;
+          marks += `<line x1="${bx - 5}" y1="${ylo}" x2="${bx + 5}" y2="${ylo}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.2)}"/>`;
         }
       }
-      s += `<text x="${cx0}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.catSize}" fill="#1c2733">${esc(rowNames[i])}</text>`;
+      s += catText(opts, cx0, f.y1, ts.catSize, ' fill="#1c2733"', esc(rowNames[i]));
     }
     s += clipWrap(f, uid, marks);
-    // significance brackets. Each endpoint is one bar; a bracket joins two bars in the same
-    // category (columns within a row: {ca,ja,cb,jb} with ca===cb) or across categories (rows
-    // within a column, or any cell vs any cell). Legacy figures used {cat,ja,jb}. The bracket
-    // clears every bar under its span (not just the two endpoints), and brackets that overlap
-    // in x are stacked upward so multiple comparisons stay legible.
     const gWeight = gst.bold ? 600 : 400;
-    const barTop = (i, j) => { const c = cs[i] && cs[i][j]; if (!c || c.empty) return null; const top = sc.toY(c.m + Math.max(0, c.err)), pt = ptTop[i] && ptTop[i][j]; return isFinite(pt) ? Math.min(top, pt) : top; };
-    const brackets = [];
-    (opts.sig || []).filter((g) => g.on !== false).forEach((g) => {
-      const iA = g.ca != null ? g.ca : g.cat, iB = g.cb != null ? g.cb : g.cat;
-      const rowA = barX[iA], rowB = barX[iB];
-      if (!rowA || !rowB || rowA[g.ja] == null || rowB[g.jb] == null) return;
-      const xL = Math.min(rowA[g.ja], rowB[g.jb]), xR = Math.max(rowA[g.ja], rowB[g.jb]);
-      let clear = Infinity;
-      for (let i = 0; i < a; i++) for (let j = 0; j < b; j++) { const bx = barX[i][j]; if (bx >= xL - 0.5 && bx <= xR + 0.5) { const ty = barTop(i, j); if (ty != null) clear = Math.min(clear, ty); } }
-      if (!isFinite(clear)) clear = sc.toY(baseVal(sc));
-      brackets.push({ g, xL, xR, base: clear - 12 });
-    });
-    brackets.sort((p, q) => (p.xR - p.xL) - (q.xR - q.xL)); // narrow brackets sit low; wider ones stack above
-    const placed = [];
-    brackets.forEach((bk) => {
-      let y = bk.base;
-      placed.forEach((p) => { if (bk.xR >= p.xL - 0.5 && bk.xL <= p.xR + 0.5) y = Math.min(y, p.y - sigRow); });
-      placed.push({ xL: bk.xL, xR: bk.xR, y });
-      if (gst.showLine) s += `<path class="sig-annotation" d="M${bk.xL} ${y} L${bk.xL} ${y - 5} L${bk.xR} ${y - 5} L${bk.xR} ${y}" fill="none" stroke="${gst.color}" stroke-width="${gst.lineWidth}"/>`;
-      s += `<text class="sig-annotation" x="${(bk.xL + bk.xR) / 2}" y="${y - 8}" text-anchor="middle" font-size="${gst.fontSize}" font-weight="${gWeight}" fill="${gst.color}">${esc(sigLabel(bk.g, gst.notation))}</text>`;
+    sigs.forEach(({ k, xL, xR, y, label, tx, ty }) => {
+      if (gst.showLine) s += `<path class="sig-annotation" d="M${xL} ${y} L${xL} ${y - 5} L${xR} ${y - 5} L${xR} ${y}" fill="none" stroke="${gst.color}" stroke-width="${gst.lineWidth}" data-sig="${k}"/>`;
+      s += `<text class="sig-annotation" x="${tx}" y="${ty}" text-anchor="middle" font-size="${gst.fontSize}" font-weight="${gWeight}" fill="${gst.color}" data-sig="${k}">${esc(label)}</text>`;
     });
     // legend
     s += chartLegend(f, colNames, colors, opts, barFill,
       showPts ? colNames.map((_, j) => ({ shape: seriesShape(j), color: barPointColor(opts, colors[j % colors.length]) })) : null);
-    s += errLegend(f, errType);
-    s += noticeSVG(f, t);
+    s += errLegend(f, errType, ts);
+    s += noticeSVG(f, t, ts);
     s += '</svg>';
     return s;
   }
 
   // ---- 8. grouped line / XY-style plot: rows = x positions, columns = series ----
   function groupedLine(cells, rowNames, colNames, opts = {}) {
-    const lp = legendPosition(opts.legendPosition);
+    const mk = markStyleOf(opts);
+    const lp = legendPlace(opts);
     const defaultMargin = {
       top: 46 + (lp === 'top' ? colNames.length * 17 + 8 : 0),
       right: lp === 'right' ? 150 : 24,
       bottom: 64 + (lp === 'bottom' ? colNames.length * 17 + 18 : 0),
-      left: lp === 'left' ? 150 : 70,
     };
-    const f = frame(Object.assign({}, opts, { margin: Object.assign(defaultMargin, opts.margin || {}) }));
     const colors = opts.colors || PALETTE;
     const errType = opts.errorType || 'sem';
+    // A median choice: each point marks a median, with the bar between its own ends (medianStat).
+    const med = isMedianError(errType);
     const stat = (values) => {
       const vals = (values || []).filter((v) => v !== '' && v != null && isFinite(+v)).map(Number);
       if (!vals.length) return null;
+      if (med) { const ms = medianStat(vals, errType); return { m: ms.m, err: 0, lo: ms.lo, hi: ms.hi, none: ms.none, n: vals.length }; }
       const m = mean(vals), sdv = vals.length > 1 ? sd(vals) : 0, se = vals.length > 1 ? sdv / Math.sqrt(vals.length) : 0;
       const err = errType === 'sd' ? sdv : errType === 'ci95' ? (vals.length > 1 ? tcrit95(vals.length - 1) * se : 0) : errType === 'none' ? 0 : se;
       return { m, err, n: vals.length };
     };
     // hover read-out for one plotted mean: a lone value prints as entered
     const errName = { sd: 'SD', sem: 'SEM', ci95: '95% CI' }[errType];
+    const medName = { 'median-iqr': 'IQR', 'median-range': 'Range', 'median-ci95': '95% CI' }[errType];
     const lineTip = (ser, i, p) => pointTip(`${ser.name} · ${rowNames[i]}`, p.n === 1 ? [['Value', rawNum(p.m)]]
+      : med ? [['Median', fmt(p.m)]].concat(medName && !p.none ? [[medName, fmt(p.lo) + ' – ' + fmt(p.hi)]] : [], [['n', String(p.n)]])
       : [['Mean', fmt(p.m)]].concat(errName ? [['± ' + errName, fmt(p.err)]] : [], [['n', String(p.n)]]));
     const series = colNames.map((name, j) => ({ name, points: rowNames.map((_, i) => stat(cells[i] && cells[i][j])) }));
-    const all = series.flatMap((ser) => ser.points.filter(Boolean).flatMap((p) => [p.m - p.err, p.m + p.err]));
+    const all = series.flatMap((ser) => ser.points.filter(Boolean).flatMap((p) => [lowerEnd(p), upperEnd(p)]));
     const lo = all.length ? Math.min(...all) : 0, hi = all.length ? Math.max(...all) : 1;
-    const sc = makeYScale(f, lo, hi, 6, opts.yAxis || {});
-    const uid = ++_uid;
     const ts = textStyleOf(opts);
+    const scale = axisScale(lo, hi, opts.yAxis || {}, 6);
+    const sl = slantRoom(opts, rowNames, ts.catSize, false, ts.family);
+    opts = slantHeight(opts, sl);
+    const f = slantFrame((m) => frame(Object.assign({}, opts, { margin: m })), yMargin(opts, slantMargin(Object.assign(defaultMargin, opts.margin || {}), sl), scale, ts, lp === 'left' ? legendLeftRoom(colNames, ts) : 0),
+      sl, (fr) => rowNames.map((_, i) => (rowNames.length <= 1 ? (fr.x0 + fr.x1) / 2 : fr.x0 + i * fr.pw / (rowNames.length - 1))));
+    const sc = withY(f, scale);
+    const uid = ++_uid;
     let s = open(f, opts.title, ts);
-    s += yAxis(f, sc, opts.yLabel || 'Value', ts);
-    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="1.3"/>`;
+    s += yAxis(f, sc, opts.yLabel || 'Value', ts, mk);
+    s += `<line x1="${f.x0}" y1="${f.y1}" x2="${f.x1}" y2="${f.y1}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.3)}"/>`;
     const xAt = (i) => rowNames.length <= 1 ? (f.x0 + f.x1) / 2 : f.x0 + i * f.pw / (rowNames.length - 1);
     rowNames.forEach((name, i) => {
       const x = xAt(i);
-      s += `<line x1="${x}" y1="${f.y1}" x2="${x}" y2="${f.y1 + 5}" stroke="#1c2733" stroke-width="1.1"/>`;
-      s += `<text x="${x}" y="${f.y1 + 18}" text-anchor="middle" font-size="${ts.catSize}" fill="#1c2733">${esc(name)}</text>`;
+      s += `<line x1="${x}" y1="${f.y1}" x2="${x}" y2="${f.y1 + 5}" stroke="#1c2733" stroke-width="${mw(mk.axis, 1.1)}"/>`;
+      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(name));
     });
     let marks = '';
     series.forEach((ser, j) => {
@@ -1135,25 +1699,79 @@ const Charts = (function () {
       let path = '', previous = null;
       ser.points.forEach((p, i) => {
         if (!p) { previous = null; return; }
-        const x = xAt(i), y = sc.toY(p.m);
+        const x = xAt(i), y = yOrBelow(f, sc, p.m);
         path += `${previous ? ' L' : 'M'}${x} ${y}`;
         previous = { x, y };
-        if (p.err > 0) {
-          const yhi = sc.toY(p.m + p.err), ylo = sc.toY(p.m - p.err);
-          marks += `<line x1="${x}" y1="${yhi}" x2="${x}" y2="${ylo}" stroke="${col}" stroke-width="1.2"/>`;
-          marks += `<line x1="${x - 5}" y1="${yhi}" x2="${x + 5}" y2="${yhi}" stroke="${col}" stroke-width="1.2"/>`;
-          marks += `<line x1="${x - 5}" y1="${ylo}" x2="${x + 5}" y2="${ylo}" stroke="${col}" stroke-width="1.2"/>`;
+        if (hasBar(p)) {
+          const yhi = yOrBelow(f, sc, upperEnd(p)), ylo = yOrBelow(f, sc, lowerEnd(p));
+          marks += `<line x1="${x}" y1="${yhi}" x2="${x}" y2="${ylo}" stroke="${col}" stroke-width="${mw(mk.error, 1.2)}"/>`;
+          marks += `<line x1="${x - 5}" y1="${yhi}" x2="${x + 5}" y2="${yhi}" stroke="${col}" stroke-width="${mw(mk.error, 1.2)}"/>`;
+          marks += `<line x1="${x - 5}" y1="${ylo}" x2="${x + 5}" y2="${ylo}" stroke="${col}" stroke-width="${mw(mk.error, 1.2)}"/>`;
         }
-        if (opts.showPoints !== false) marks += markerSVG(x, y, 3.8, ptShape(opts, j, i, shape), { fill: col, stroke: col, fillOpacity: 0.9, strokeWidth: 0.8, attrs: ptAttrs(j, i, x, y, lineTip(ser, i, p)) });
+        if (opts.showPoints !== false) marks += markerSVG(x, y, mw(mk.point, 3.8), ptShape(opts, j, i, shape), { fill: col, stroke: col, fillOpacity: 0.9, strokeWidth: mw(mk.pointBorder, 0.8), attrs: ptAttrs(j, i, x, y, lineTip(ser, i, p)) });
       });
-      marks += `<path class="grouped-line-series" data-series="${escAttr(ser.name)}" d="${path}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      marks += `<path class="grouped-line-series" data-series="${escAttr(ser.name)}" d="${path}" fill="none" stroke="${col}" stroke-width="${mw(mk.line, 2.2)}" stroke-linejoin="round" stroke-linecap="round"/>`;
     });
     s += clipWrap(f, uid, marks);
+    // The key's symbols follow a chosen point size in proportion (4.4 beside a 3.8 point),
+    // up to a size that still leaves the rows of the key apart.
+    const keyR = Math.min(6, mw(mk.point, 4.4, 4.4 / 3.8)), keyBorder = Math.min(2, mw(mk.pointBorder, 0.8));
     s += chartLegend(f, colNames, colors, opts, null,
-      opts.showPoints !== false ? colNames.map((_, j) => ({ shape: (opts.markers && opts.markers[j]) || 'circle', color: colors[j % colors.length] })) : null);
-    s += errLegend(f, errType);
+      opts.showPoints !== false ? colNames.map((_, j) => ({ shape: (opts.markers && opts.markers[j]) || 'circle', color: colors[j % colors.length], r: keyR, border: keyBorder })) : null);
+    s += errLegend(f, errType, ts);
+    // Points too small for a median 95% CI: the notice sits one row above the key, which this
+    // graph's fixed width leaves no room beside.
+    const noCI = series.reduce((k, ser) => k + ser.points.filter((p) => p && p.none).length, 0);
+    s += noticeSVG(Object.assign({}, f, { H: f.H - 13 }), { noCI, noCIof: 'point' }, ts);
     s += '</svg>';
     return s;
+  }
+
+  // Colours for n series: the stored ones in order (kept past n), then for each further series the
+  // next colour of the palette they came from (MinaStat's own when they are custom), or else the first
+  // of its colours not yet used, so a series does not repeat another's colour while any is left.
+  function seriesColors(stored, n, paletteId) {
+    const out = Array.isArray(stored) ? stored.slice() : [], source = (paletteById(paletteId) || { colors: PALETTE }).colors;
+    const used = (c) => out.some((s) => String(s).toLowerCase() === c.toLowerCase());
+    for (let k = out.length; k < n; k++) { const next = source[k % source.length]; out.push(!used(next) ? next : source.find((c) => !used(c)) || next); }
+    return out;
+  }
+  // A grouped spec as drawn. With opts.swapFactors the column groups run along the x axis and the rows
+  // are the series. The stored spec keeps the table's arrangement (cells[row][column group]), so a
+  // recompute, a renamed group and each bracket's two cells are untouched: the cells, the names and the
+  // brackets' indices are turned here, for the drawing only. Colours and symbols belong to the drawn
+  // series by position; stored colours fewer than the series now drawn are continued (seriesColors).
+  function groupedAsDrawn(spec) {
+    const o = spec.opts || {};
+    if (o.swapFactors !== true || !SWAP_CHARTS.includes(spec.chartType)) return spec;
+    const rows = spec.rowNames || [], cols = spec.colNames || [], cells = spec.cells || [];
+    // a bracket joins bar (ca, ja) and bar (cb, jb); legacy brackets kept both in one category (cat)
+    const turn = (b) => {
+      if (!b || typeof b !== 'object') return b;
+      const out = Object.assign({}, b, { ca: b.ja, ja: b.ca != null ? b.ca : b.cat, cb: b.jb, jb: b.cb != null ? b.cb : b.cat });
+      delete out.cat;
+      return out;
+    };
+    const turned = Object.assign({}, o);
+    if (Array.isArray(o.sig)) turned.sig = o.sig.map(turn);
+    if (Array.isArray(o.colors) && o.colors.length < rows.length) turned.colors = seriesColors(o.colors, rows.length, o.paletteId);
+    return Object.assign({}, spec, { cells: cols.map((_, j) => rows.map((_, i) => (cells[i] || [])[j])), rowNames: cols.slice(), colNames: rows.slice(), opts: turned });
+  }
+
+  // Build the SVG for a stored graph spec ({ chartType, groups | xs/ys | curves | cells, opts }).
+  function fromSpec(spec) {
+    const o = spec.opts || {};
+    if (spec.chartType === 'bar') return barChart(spec.groups, Object.assign({ showPoints: o.showPoints }, o));
+    if (spec.chartType === 'dot') return dotPlot(spec.groups, o);
+    if (spec.chartType === 'box') return boxPlot(spec.groups, o);
+    if (spec.chartType === 'paired') return pairedPlot(o.colA, o.colB, o);
+    if (spec.chartType === 'xy') return xyPlot(spec.xs, spec.ys, Object.assign({ regression: spec.regression, pointIds: spec.pointIds }, o));
+    if (spec.chartType === 'survival') return survivalPlot(spec.curves, o);
+    if (spec.chartType === 'grouped' || spec.chartType === 'grouped-line') {
+      const d = groupedAsDrawn(spec);   // the spec itself unless its factors are swapped
+      return (d.chartType === 'grouped' ? groupedBar : groupedLine)(d.cells, d.rowNames, d.colNames, d.opts || {});
+    }
+    return '<svg viewBox="0 0 100 40"><text x="10" y="24">No chart</text></svg>';
   }
 
   // ---- export ----
@@ -1176,7 +1794,7 @@ const Charts = (function () {
     img.src = url;
   }
 
-  return { PALETTE, PALETTES, MARKERS, FIG_WIDTH: FIG_W, paletteById, expandPalette, markerSVG, swarmOffsets, barChart, dotPlot, boxPlot, pairedPlot, xyPlot, survivalPlot, groupedBar, groupedLine, svgToPNG, niceTicks, sigStyleOf, textStyleOf, barOpacityOf };
-})();
+  return { SLANT_CHARTS, LEGEND_CHARTS, SWAP_CHARTS, ERRBAR_POINT_CHARTS, SIG_OFFSET_PT, sigPaths, FONT_FAMILIES, PALETTE, PALETTES, CB_FALLBACK, MARKERS, MARK_PT, MARK_FIELDS, MARK_USES, normalizeMarkStyle, FIG_WIDTH: FIG_W, paletteById, expandPalette, markerSVG, swarmOffsets, barChart, dotPlot, boxPlot, pairedPlot, xyPlot, survivalPlot, groupedBar, groupedLine, groupedAsDrawn, seriesColors, fromSpec, withPlotFrame, svgToPNG, MEDIAN_ERRORS, medianStat, medianCI95, percentileOf, boxSummary, niceTicks, sigStyleOf, textStyleOf, barOpacityOf, textWidth, SIG_FADE };
+})(typeof FigureSVG !== 'undefined' ? FigureSVG : require('./figure-svg.js'));
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Charts;

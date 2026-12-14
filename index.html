@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; font-src 'self'" />
-  <title>StatLab — Scientific Statistics &amp; Figures</title>
+  <title>MinaStat — Scientific Statistics &amp; Figures</title>
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/compact-controls.css" />
 </head>
 <body>
   <header class="topbar">
@@ -18,7 +19,7 @@
         <circle cx="29" cy="3" r="2.3"></circle>
       </svg>
       <div>
-        <div class="brand-name">StatLab</div>
+        <div class="brand-name">MinaStat</div>
         <div class="brand-sub">Scientific statistics &amp; figures</div>
       </div>
     </div>
@@ -26,6 +27,7 @@
       <button id="btn-new" class="btn">＋ New table</button>
       <button id="btn-import" class="btn">⇪ Import data</button>
       <button id="btn-example" class="btn">★ Load example</button>
+      <button id="btn-log-transform" class="btn">㏒ Log transform…</button>
       <button id="btn-prism" class="btn" title="Open a GraphPad Prism .prism file">📄 Open Prism</button>
       <button id="btn-save" class="btn" title="Save the current project file">💾 Save</button>
       <button id="btn-saveas" class="btn" title="Save as a new project file">💾 Save As…</button>
@@ -33,13 +35,27 @@
       <span class="toolbar-spacer"></span>
       <span id="project-file" class="project-file" title="Current project file">Unsaved project</span>
       <button id="btn-guide" class="btn btn-accent">？ Which test should I use?</button>
+      <button id="btn-help-docs" class="btn">MinaStat help</button>
     </div>
   </header>
 
   <div class="layout">
     <nav class="navigator" id="navigator" aria-label="Project contents">
       <div class="nav-section">
-        <div class="nav-head nav-head-action"><span>Data tables</span><button id="btn-graph-all" class="nav-head-btn" title="Create or refresh one graph for every data table">◧ All</button></div>
+        <div class="nav-head nav-head-action"><span>Data tables</span><button id="btn-nav-collapse" type="button" class="nav-head-btn nav-head-icon" aria-controls="nav-tables">⊟</button><button id="btn-graph-all" class="nav-head-btn" data-ui-tip="Graph all: create or refresh one graph for every data table">◧ All</button></div>
+        <div class="nav-new" role="group" aria-label="Add to the project">
+          <button id="btn-nav-table" type="button" data-ui-tip="New table: add an empty data table and open it.">＋ New table</button>
+          <button id="btn-nav-figure-top" type="button" data-ui-tip="New figure: add an empty figure folder to file data tables under.">＋ New figure</button>
+        </div>
+        <div class="nav-tools">
+          <input id="nav-filter" class="nav-filter" type="search" placeholder="Filter: name, fig 2…" aria-label="Filter data tables by name or figure" autocomplete="off" spellcheck="false">
+          <div class="nav-seg" role="group" aria-label="Group data tables">
+            <button id="nav-group-figure" type="button" aria-pressed="true" title="One folder for each figure, then tables not in a figure">By figure</button>
+            <button id="nav-group-table" type="button" aria-pressed="false" title="One list of every data table">By table</button>
+          </div>
+        </div>
+        <!-- How to pick several tables for Combine data; the key name is set for the platform in js/app.js. -->
+        <div id="nav-pick-hint" class="nav-pick-hint">⌘-click or Shift-click to select several</div>
         <ul id="nav-tables" class="nav-list" aria-label="Data tables and their results and graphs"></ul>
       </div>
       <div class="nav-section" id="nav-unlinked-section" hidden>
@@ -82,6 +98,36 @@
   </div>
 
   <!-- Modal: Analyze -->
+  <!-- Log transform: a new table of the logarithms, under its original (js/log-transform.js) -->
+  <div class="modal-backdrop" id="modal-log-transform" hidden>
+    <div class="modal modal-log" role="dialog" aria-modal="true" aria-labelledby="log-title">
+      <div class="modal-head">
+        <div><h2 id="log-title">Log transform</h2><div class="muted cmb-sub" id="log-sub"></div></div>
+        <button class="modal-x" data-close aria-label="Close">×</button>
+      </div>
+      <div class="modal-body" id="log-body"></div>
+      <div class="modal-foot" id="log-foot"></div>
+    </div>
+  </div>
+  <!-- Combine data: two or more tables on one graph, in a new table (js/combine-ui.js) -->
+  <div class="modal-backdrop" id="modal-combine" hidden>
+    <div class="modal modal-combine" role="dialog" aria-modal="true" aria-labelledby="combine-title">
+      <div class="modal-head">
+        <div><h2 id="combine-title">Combine data</h2><div class="muted cmb-sub">Makes a new table and graph. The tables you combine are not changed, and nothing is made until you press Create table.</div></div>
+        <button class="modal-x" data-close aria-label="Close">×</button>
+      </div>
+      <div class="modal-body cmb-body" id="combine-body"></div>
+      <div class="modal-foot cmb-foot" id="combine-foot"></div>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="modal-combine-update" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="combine-update-title">
+      <div class="modal-head"><h2 id="combine-update-title">Update from sources</h2><button class="modal-x" data-close aria-label="Close">×</button></div>
+      <div class="modal-body" id="combine-update-body"></div>
+      <div class="modal-foot" id="combine-update-foot"></div>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="modal-analyze" hidden>
     <div class="modal modal-wide">
       <div class="modal-head"><h2>Analyze</h2><button class="modal-x" data-close>×</button></div>
@@ -124,10 +170,23 @@
     </form>
   </div>
 
+  <div class="modal-backdrop" id="modal-help-docs" hidden>
+    <div class="modal help-modal" role="dialog" aria-modal="true" aria-labelledby="help-docs-title">
+      <div class="modal-head"><h2 id="help-docs-title">MinaStat help</h2><button type="button" class="modal-x" data-close aria-label="Close MinaStat help">×</button></div>
+      <div class="help-search" role="search">
+        <input id="help-search" class="help-search-input" type="search" placeholder="Search help" aria-label="Search MinaStat help" aria-controls="help-search-results" autocomplete="off" spellcheck="false">
+        <button type="button" id="help-search-back" class="btn help-search-back" hidden></button>
+        <span id="help-search-status" class="help-search-status" aria-live="polite"></span>
+      </div>
+      <div id="help-search-results" class="modal-body help-search-results" aria-label="Help search results" hidden></div>
+      <div id="help-docs-body" class="modal-body help-docs" tabindex="0"></div>
+    </div>
+  </div>
+
   <!-- Modal: Restore previous session (shown at startup when an autosave exists) -->
   <div class="modal-backdrop" id="modal-restore" hidden>
     <div class="modal">
-      <div class="modal-head"><h2>Welcome back to StatLab</h2></div>
+      <div class="modal-head"><h2>Welcome back to MinaStat</h2></div>
       <div class="modal-body">
         <p id="restore-summary" class="muted"></p>
         <p class="muted">Pick up where you left off, or start with a clean workspace? Starting fresh keeps your previous session saved until you make changes.</p>
@@ -148,10 +207,25 @@
   <script src="js/stats-normality.js"></script>
   <script src="js/survival.js"></script>
   <script src="js/data.js"></script>
+  <script src="js/log-transform.js"></script>
+  <script src="js/combine.js"></script>
+  <script src="js/zip.js"></script>
   <script src="js/prism-import.js"></script>
+  <script src="js/figure-svg.js"></script>
   <script src="js/charts.js"></script>
+  <script src="js/graph-order.js"></script>
+  <script src="js/mark-pick.js"></script>
+  <script src="js/nav-figures.js"></script>
+  <script src="js/project-migrations.js"></script>
   <script src="js/guidance.js"></script>
+  <script src="js/stat-advice.js"></script>
+  <script src="js/ui-icons.js"></script>
+  <script src="js/ui-controls.js"></script>
+  <script src="js/help-content.js"></script>
+  <script src="js/help-search.js"></script>
   <script src="js/symbols.js"></script>
+  <script src="js/combine-ui.js"></script>
+  <script src="js/csv-export.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

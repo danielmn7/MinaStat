@@ -2,6 +2,7 @@
 // the two "Repeated measures" questions, the subject preview, the method choice and
 // the sphericity guidance must reach the stored spec, the calculation, the result
 // card and the linked graph. Run with: npm run test:ui
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -27,67 +28,49 @@ function ok(name, condition) {
 // A number as the result cards print it: fixed decimals, trailing zeros dropped.
 const shown = (x, d) => String(parseFloat(x.toFixed(d)));
 const close = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1e-12, Math.abs(b));
+// Values written into script run in the renderer: JSON.stringify already escapes quotes,
+// backslashes and control characters, so only the characters that could end a script
+// or a line are escaped on top of it. (Escaping the backslashes again would break the
+// JSON escapes themselves.)
 const charMap = {
   '<': '\\u003C',
   '>': '\\u003E',
   '/': '\\u002F',
-  '\\': '\\\\',
-  '\b': '\\b',
-  '\f': '\\f',
-  '\n': '\\n',
-  '\r': '\\r',
-  '\t': '\\t',
-  '\0': '\\0',
   '\u2028': '\\u2028',
   '\u2029': '\\u2029'
 };
 function escapeUnsafeChars(str) {
-  return str.replace(/[<>\/\\\b\f\n\r\t\0\u2028\u2029]/g, (x) => charMap[x]);
+  return str.replace(/[<>/\u2028\u2029]/g, (x) => charMap[x]);
 }
 function toSafeJsString(value) {
   return escapeUnsafeChars(JSON.stringify(String(value)));
 }
 // Field order is not part of a spec's meaning.
 const sameSpec = (a, b) => JSON.stringify(Object.keys(a).sort().map((k) => [k, a[k]])) === JSON.stringify(Object.keys(b).sort().map((k) => [k, b[k]]));
-const escapeUnsafeChars = (str) => str.replace(/[<>\/\\\b\f\n\r\t\0\u2028\u2029]/g, (ch) => ({
+async function state() { return JSON.parse(await run('window.StatLab.getStateJSON()')); }
 async function load(json) { assert.ok(await run(`window.StatLab.loadStateJSON(${toSafeJsString(JSON.stringify(json))})`)); }
-  '>': '\\u003E',
-  '/': '\\u002F',
-  '\\': '\\\\',
-  '\b': '\\b',
-    const card = Array.from(document.querySelectorAll('.test-opt')).find((item) => item.querySelector('.t-name').textContent.startsWith(${toSafeJsString(name)}));
-    if (!card) throw new Error('Test option not found: ' + ${toSafeJsString(name)});
-  '\r': '\\r',
-  '\t': '\\t',
-  '\0': '\\0',
-  '\u2028': '\\u2028',
-  '\u2029': '\\u2029'
-    const input = document.querySelector(${toSafeJsString(selector)});
-    if (!input) throw new Error('No control ' + ${toSafeJsString(selector)});
-    if (!Array.from(input.options).some((o) => o.value === ${toSafeJsString(value)})) throw new Error(${toSafeJsString(selector)} + ' has no option ' + ${toSafeJsString(value)});
-    input.value = ${toSafeJsString(value)};
 async function openAnalysis(name) {
   await run(`document.querySelector('#nav-tables .nav-item[data-view="data"]').click();
     Array.from(document.querySelectorAll('.view-actions button')).find((button) => button.textContent.includes('Analyze')).click()`);
-const click = (selector) => run(`(() => { const n = document.querySelector(${toSafeJsString(selector)}); if (!n) throw new Error('No control ' + ${toSafeJsString(selector)}); n.click(); })()`);
-const has = (selector) => run(`!!document.querySelector(${toSafeJsString(selector)})`);
-const textOf = (selector) => run(`(document.querySelector(${toSafeJsString(selector)}) || { textContent: null }).textContent`);
-const options = (selector) => run(`Array.from(document.querySelectorAll(${toSafeJsString(selector + ' option')})).map((o) => o.value)`);
+  await run(`(() => {
+    const card = Array.from(document.querySelectorAll('.test-opt')).find((item) => item.querySelector('.t-name').textContent.startsWith(${toSafeJsString(name)}));
+    if (!card) throw new Error('Test option not found: ' + ${toSafeJsString(name)});
+    card.click();
   })()`);
 }
 async function choose(selector, value) {
   await run(`(() => {
-    const input = document.querySelector(${JSON.stringify(selector)});
-    if (!input) throw new Error('No control ' + ${JSON.stringify(selector)});
-    if (!Array.from(input.options).some((o) => o.value === ${JSON.stringify(String(value))})) throw new Error(${JSON.stringify(selector)} + ' has no option ' + ${JSON.stringify(String(value))});
-    input.value = ${JSON.stringify(String(value))};
+    const input = document.querySelector(${toSafeJsString(selector)});
+    if (!input) throw new Error('No control ' + ${toSafeJsString(selector)});
+    if (!Array.from(input.options).some((o) => o.value === ${toSafeJsString(value)})) throw new Error(${toSafeJsString(selector)} + ' has no option ' + ${toSafeJsString(value)});
+    input.value = ${toSafeJsString(value)};
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
 }
-const click = (selector) => run(`(() => { const n = document.querySelector(${jsStringLiteral(selector)}); if (!n) throw new Error('No control ' + ${jsStringLiteral(selector)}); n.click(); })()`);
-const has = (selector) => run(`!!document.querySelector(${JSON.stringify(selector)})`);
-const textOf = (selector) => run(`(document.querySelector(${JSON.stringify(selector)}) || { textContent: null }).textContent`);
-const options = (selector) => run(`Array.from(document.querySelectorAll(${JSON.stringify(selector + ' option')})).map((o) => o.value)`);
+const click = (selector) => run(`(() => { const n = document.querySelector(${toSafeJsString(selector)}); if (!n) throw new Error('No control ' + ${toSafeJsString(selector)}); n.click(); })()`);
+const has = (selector) => run(`!!document.querySelector(${toSafeJsString(selector)})`);
+const textOf = (selector) => run(`(document.querySelector(${toSafeJsString(selector)}) || { textContent: null }).textContent`);
+const options = (selector) => run(`Array.from(document.querySelectorAll(${toSafeJsString(selector + ' option')})).map((o) => o.value)`);
 const go = () => run(`document.querySelector('#analyze-go').click()`);
 const cardText = () => run(`document.querySelector('.result-card').textContent`);
 // data-subject of the preview cell at row i, column group j, subcolumn s (4 subcolumns, 2 groups).
@@ -204,7 +187,8 @@ app.whenReady().then(async () => {
   res = s.results.find((r) => r.spec.matching === 'both');
   const both = M.twoWayRepeated(gg.grid, gg.rowNames, gg.colNames, { matching: 'both', method: 'mixed', rowFactor: 'Rows', colFactor: 'Columns' });
   text = await cardText();
-  ok('both factors repeated, model always', sameSpec(res.spec, { kind: 'twoway', rowFactor: 'Rows', colFactor: 'Columns', phmethod: 'sidak', phdir: 'rowMeans', matching: 'both', rmMethod: 'mixed' })
+  // Row means of three time points: a new analysis preselects Tukey (three means in one set).
+  ok('both factors repeated, model always', sameSpec(res.spec, { kind: 'twoway', rowFactor: 'Rows', colFactor: 'Columns', phmethod: 'tukey', phdir: 'rowMeans', matching: 'both', rmMethod: 'mixed' })
     && text.includes('Random effect: Rows × Subject') && text.includes('Random effect: Columns × Subject') && text.includes('Repeated factorRows and Columns') && both.random.length === 3);
 
   // ---- reopening recomputes the same analysis ----

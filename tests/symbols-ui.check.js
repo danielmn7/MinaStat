@@ -1,4 +1,5 @@
 // Symbol palette + \shortcut UI tests. Run: npm exec --offline -- electron tests/symbols-ui.check.js
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -141,18 +142,81 @@ app.whenReady().then(async () => {
   s = await state();
   check('shortcut expands before Tab commits the cell', s.tables[0].rows[1][0] === '±');
 
-  // --- graph axis label ---
+  // --- graph axis label: the field lives in the Axes menu of the compact graph controls ---
   await fixture();
   await run(`Array.from(document.querySelectorAll('.view-actions .btn')).find((b) => b.textContent.includes('Graph')).click()`);
-  await run(`(() => { const g = Array.from(document.querySelectorAll('.ctrl-group')).find((n) => n.querySelector('label') && n.querySelector('label').textContent === 'Y-axis label'); g.querySelector('input').id = 'ylabel-under-test'; })()`);
+  const axesOpen = () => run(`document.querySelector('#graph-axes').matches(':popover-open')`);
+  await click('#graph-axes-trigger');
+  await run('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  check('the Axes menu opens', await axesOpen());
+  await run(`(() => { const g = Array.from(document.querySelectorAll('#graph-axes .ctrl-group')).find((n) => n.querySelector('label') && n.querySelector('label').textContent === 'Y-axis label'); g.querySelector('input').id = 'ylabel-under-test'; })()`);
   await click('#ylabel-under-test');
   await run(`(() => { const i = document.querySelector('#ylabel-under-test'); i.setSelectionRange(i.value.length, i.value.length); })()`);
   await typeText('\\Delta F (\\micro g/mL)');
-  const svg = await run('window.StatLab.activeGraphSVG()');
+  let svg = await run('window.StatLab.activeGraphSVG()');
   check('Y-axis label accepts symbols and the figure renders them', svg.includes('ΔF (µg/mL)'));
+
+  // --- the Ω button and the palette work for a field inside an open menu ---
+  // The element under the pointer must be the control itself: a menu is drawn above the page.
+  const onTop = (sel) => run(`(() => { const n = document.querySelector(${escapeForInjectedJS(sel)}); if (!n || !n.checkVisibility()) return false;
+    const r = n.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!hit && n.contains(hit); })()`);
+  await run('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');   // the button is placed with the next frame
+  check('Ω button is not covered by the menu its field is in', await onTop('.sym-trigger'));
+  await click('.sym-trigger');
+  check('Ω button opens the palette above the menu', await visible('.sym-panel') && await onTop('.sym-btn[data-sym="β"]'));
+  const yLabel = await run(`document.querySelector('#ylabel-under-test').value`);
+  check('opening the palette keeps the menu open and the field focused', await axesOpen() && yLabel.endsWith('ΔF (µg/mL)') && (await focused()).value === yLabel);
+  await click('.sym-btn[data-sym="β"]');
+  svg = await run('window.StatLab.activeGraphSVG()');
+  check('a symbol picked inside a menu reaches the field and the figure, and the menu stays open',
+    (await focused()).value === yLabel + 'β' && svg.includes('ΔF (µg/mL)β') && await axesOpen());
+  await key('Escape', 27);
+  check('Escape closes the palette before the menu', !(await visible('.sym-panel')) && await axesOpen());
+  await key('Escape', 27);
+  check('a second Escape closes the menu and hides the Ω button', !(await axesOpen()) && !(await visible('.sym-trigger')));
+
+  // --- x² / x₂ beside the axis label: superscript and subscript text of any length ---
+  await click('#graph-axes-trigger');
+  await run('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  const sup = '#graph-axes .script-btn[data-script="sup"]', sub = '#graph-axes .script-btn[data-script="sub"]';
+  check('the Y-axis label has x² and x₂ buttons on its own row, not covered by the menu',
+    await onTop(sup) && await onTop(sub) && await run(`(() => { const i = document.querySelector('#graph-axes .script-field input').getBoundingClientRect(), b = document.querySelector(${escapeForInjectedJS(sup)}).getBoundingClientRect();
+      return i.width > 100 && b.left >= i.right && b.top < i.bottom && b.bottom > i.top; })()`));
+  await click('#graph-axes .script-field input');
+  await run(`(() => { const i = document.querySelector('#graph-axes .script-field input'); i.setSelectionRange(0, i.value.length); })()`);
+  await typeText('Cells/mm2 IL-6fl/fl');
+  await run(`(() => { const i = document.querySelector('#graph-axes .script-field input'); i.setSelectionRange(8, 9); })()`);
+  await click(sup);
+  check('x² wraps the selected text in ^{ } and keeps the field focused and the menu open',
+    (await focused()).value === 'Cells/mm^{2} IL-6fl/fl' && (await focused()).tag === 'INPUT' && await axesOpen());
+  await run(`(() => { const i = document.querySelector('#graph-axes .script-field input'); i.setSelectionRange(i.value.length - 5, i.value.length); })()`);
+  await click(sup);
+  await run(`(() => { const i = document.querySelector('#graph-axes .script-field input'); i.setSelectionRange(i.value.length, i.value.length); })()`);
+  await click(sub);
+  check('x₂ with nothing selected puts an empty pair at the caret, with the caret inside',
+    await run(`(() => { const i = document.querySelector('#graph-axes .script-field input'); return i.value === 'Cells/mm^{2} IL-6^{fl/fl}_{}' && i.selectionStart === i.value.length - 1; })()`));
+  await typeText('KO');
+  svg = await run('window.StatLab.activeGraphSVG()');
+  s = await state();
+  check('the graph draws the superscripts and the subscript at their reduced size, and the label is saved as typed',
+    svg.includes('Cells/mm<tspan class="script-sup" font-size="70%" dy="-0.5em">2</tspan><tspan dy="0.35em"> IL-6</tspan><tspan class="script-sup" font-size="70%" dy="-0.5em">fl/fl</tspan>' +
+      '<tspan class="script-sub" font-size="70%" dy="0.786em">KO</tspan>') &&
+    s.graphs[s.graphs.length - 1].spec.opts.yLabel === 'Cells/mm^{2} IL-6^{fl/fl}_{KO}');
+  const drawn = await run(`(() => { const t = Array.from(document.querySelectorAll('svg text')).find((n) => n.querySelector('.script-sup'));
+    const base = t.getBoundingClientRect(), s = t.querySelector('.script-sup').getBoundingClientRect(), k = t.querySelector('.script-sub').getBoundingClientRect();
+    return { rotated: base.height > base.width, supLeft: s.left, subLeft: k.left, base: base.left + base.width / 2, supH: s.height, wordH: t.getExtentOfChar(0).height }; })()`);
+  check('in the rotated Y-axis title the superscript sits above the line and the subscript below it, both smaller',
+    drawn.rotated && drawn.supLeft < drawn.base - 1 && drawn.subLeft > drawn.supLeft + 2 && drawn.supH < drawn.wordH);
+  await key('Escape', 27);
 
   // --- rename dialog ---
   await run(`(() => { const m = document.querySelector('#modal-rename'); m.hidden = false; const i = document.querySelector('#rename-name'); i.value = 'x'; i.focus(); i.setSelectionRange(1, 1); })()`);
+  await run('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  check('the Ω button returns to the page once the menu has closed', await onTop('.sym-trigger'));
+  await click('.sym-trigger');
+  check('…and so does the palette', await visible('.sym-panel') && await onTop('.sym-btn[data-sym="β"]'));
+  await key('Escape', 27);
+  check('Escape closes the palette and leaves the dialog open', !(await visible('.sym-panel')) && !(await run(`document.querySelector('#modal-rename').hidden`)));
   await typeText('\\_0');
   await key('Escape', 27);
   check('Escape without the palette open still closes dialogs', await run(`document.querySelector('#modal-rename').hidden`));

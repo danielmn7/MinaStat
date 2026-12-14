@@ -1,0 +1,74 @@
+/* Compact icon controls — shared buttons, captions, popovers and tooltips (approved 007 mockup). */
+.ui-icon { display:inline-flex; position:relative; align-items:center; justify-content:center; gap:5px; flex:none; width:31px; height:30px; padding:4px; border:1px solid transparent; border-radius:5px; background:transparent; color:var(--ink-soft); font:inherit; cursor:pointer; }
+.ui-icon svg { width:18px; height:18px; flex:none; pointer-events:none; }
+.ui-icon:hover:not(:disabled) { background:var(--bg); border-color:var(--line-strong); color:var(--ink); }
+.ui-icon:focus-visible, .ui-popup :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.ui-icon[aria-pressed="true"], .ui-icon[aria-expanded="true"] { background:var(--accent-soft); color:var(--accent-dark); border-color:var(--line-strong); }
+.ui-icon:disabled { opacity:.4; cursor:not-allowed; }
+.ui-caption { display:none; white-space:nowrap; font-size:11px; }
+.ui-labels .graph-controls .ui-caption, .ui-text-trigger .ui-caption, .ui-always-caption .ui-caption { display:inline; }
+.ui-labels .graph-controls .ui-icon, .ui-text-trigger, .ui-always-caption { width:auto; min-width:31px; padding-inline:7px; }
+.ui-value { font-size:10.5px; font-weight:600; }
+.ui-menu { display:inline-flex; align-items:center; flex:none; }
+.ui-popup[popover] { position:fixed; inset:auto; margin:0; width:276px; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px); overflow:auto; padding:11px; border:1px solid var(--line-strong); border-radius:7px; background:var(--panel); color:var(--ink); box-shadow:var(--shadow-lg); font:inherit; }
+.ui-popup > .btn { display:block; width:100%; text-align:left; margin:2px 0; }
+.ui-popup .ctrl-group { margin-bottom:10px; }
+.ui-popup .ctrl-note { font-size:11px; }
+#ui-tooltip { position:fixed; z-index:250; pointer-events:none; max-width:270px; padding:6px 8px; border:1px solid var(--ink); border-radius:5px; background:var(--ink); color:var(--panel); font-size:11px; line-height:1.35; box-shadow:var(--shadow); }
+.topbar { height:44px; flex:0 0 44px; padding:0 12px; gap:20px; box-shadow:none; }
+.brand { gap:7px; flex:none; }
+.logo { width:24px; height:24px; }
+.brand-name { font-size:16px; }
+.brand-sub { display:none; }
+.toolbar { min-width:0; gap:5px; flex-wrap:nowrap; }
+.topbar .project-file { max-width:190px; min-width:0; padding:0 4px; border:0; border-radius:0; background:transparent; font-size:11px; }
+.topbar #btn-save { padding:4px; }
+/* Save state (js/app.js renderSaveState): grey with nothing to save, but still a live button whose hover and
+   focus look as usual; with unsaved changes the usual icon plus an accent dot. The dot is a positioned
+   pseudo-element, so the button's box and its neighbours never move. */
+.topbar #btn-save.is-saved:not(:hover):not(:focus-visible) { color:var(--muted); } /* full opacity: a disabled control fades to .4 */
+.topbar #btn-save.has-unsaved::after { content:''; position:absolute; top:3px; right:3px; width:7px; height:7px; border-radius:50%; background:var(--accent); box-shadow:0 0 0 1.5px var(--panel); pointer-events:none; }
+@media(max-width:1100px) {
+  .topbar { gap:13px; }
+  .topbar .project-file { max-width:140px; }
+}
+.navigator { width:180px; padding:8px 0; }
+.nav-head { padding-inline:10px; }
+#navigator-expand { display:none; }
+body.navigator-collapsed .navigator { width:38px; padding-top:4px; }
+body.navigator-collapsed .navigator > .nav-section { display:none; }
+body.navigator-collapsed #navigator-expand { display:inline-flex; margin-inline:3px; }
+@media(max-width:1100px) { .navigator { width:168px; } }
+/* Compact tree indents (as in the approved mockup) keep result/graph option lines readable at 168–180 px. */
+.navigator .nav-table-row { padding:0 4px; }
+.navigator .nav-children { margin:2px 2px 6px 36px; padding-left:6px; }
+.navigator .nav-leaves { margin-left:0; }
+/* A log table inside its original's branch (js/log-transform.js): a smaller step than Results and
+   Graphs, so its label and its own lists keep room in the 180 px sidebar. */
+.navigator .nav-branch-nested { margin:1px 0 2px; }
+.navigator .nav-branch-nested > .nav-table-row { padding:0; }
+.navigator .nav-branch-nested > .nav-table-row > .nav-item { padding-left:4px; }
+.navigator .nav-branch-nested > .nav-table-row > .nav-toggle, .navigator .nav-branch-nested > .nav-table-row > .nav-toggle-spacer { width:18px; }
+.navigator .nav-branch-nested > .nav-children { margin:1px 2px 4px 11px; padding-left:9px; }
+.navigator .nav-item { padding:5px; gap:5px; }
+/* Analysis graph: 38 px heading, 42 px ribbon above the chart, preview fills the remaining height. */
+#content.is-graph { display:flex; flex-direction:column; min-height:0; overflow:hidden; padding:0; }
+#content.is-graph > .view-head { flex:none; min-height:38px; margin:0; padding:3px 10px; gap:8px; border-bottom:1px solid var(--line); background:var(--panel); flex-wrap:nowrap; }
+#content.is-graph .view-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
+#content.is-graph .view-actions { flex:none; gap:3px; flex-wrap:nowrap; }
+#content.is-graph .view-actions .btn { padding:3px 8px; font-size:11.5px; }
+#content.is-graph .graph-wrap { flex:1; min-height:0; display:flex; flex-direction:column; gap:0; padding:0; border:0; border-radius:0; box-shadow:none; background:var(--bg); overflow:hidden; }
+#content.is-graph .graph-controls { order:0; flex:none; width:100%; min-height:42px; display:flex; align-items:center; flex-wrap:wrap; gap:2px; padding:5px 10px; border:0; border-bottom:1px solid var(--line); background:var(--panel); }
+#content.is-graph .graph-canvas { order:1; flex:1; min-height:0; min-width:0; overflow:hidden; align-items:flex-start; padding:8px 10px; }
+#content.is-graph .graph-canvas > svg { flex:none; max-width:none; background:var(--panel); outline:1px solid var(--line); }
+.graph-controls .ui-title-size { width:48px; margin:0 4px; }
+.graph-controls .ui-title-size > label { display:none; }
+.graph-controls .ui-title-size input { padding:3px; height:28px; font-size:11px; }
+.ui-labels .graph-controls .ui-title-size { width:auto; display:inline-flex; align-items:center; gap:4px; }
+.ui-labels .graph-controls .ui-title-size > label { display:inline; margin:0; font-size:11px; font-weight:400; white-space:nowrap; }
+.ui-labels .graph-controls .ui-title-size input { width:48px; }
+.graph-controls .ui-fit { margin-left:auto; }
+.graph-unavailable { margin:10px; flex:none; }
+/* Source data is a .btn node decorated as an icon: keep the 31 x 30 icon box. */
+#content.is-graph .view-actions .btn.ui-icon { padding:4px; border-color:transparent; background:transparent; }
+#content.is-graph .view-actions .btn.ui-icon:hover:not(:disabled) { background:var(--bg); border-color:var(--line-strong); }

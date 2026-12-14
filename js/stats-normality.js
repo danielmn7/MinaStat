@@ -1,5 +1,5 @@
 /*
- * stats-normality.js — Normality and outlier tests for StatLab
+ * stats-normality.js — Normality and outlier tests for MinaStat
  * Shapiro-Wilk (Royston 1992/1995), D'Agostino-Pearson omnibus,
  * Anderson-Darling, and Grubbs' (incl. iterative ESD).
  * Depends on StatCore.
@@ -136,6 +136,35 @@ const StatNorm = (function (C) {
     return { test: 'Anderson-Darling', n, A2, Astar, p };
   }
 
+  // ---------- lognormal ----------
+  // Lognormality tests (GraphPad Prism's normality and lognormality tests): the three normality
+  // tests on the natural logarithms of the values. A zero or negative value cannot come from a
+  // lognormal distribution, so it returns { error, nonPositive } instead.
+  function lognormalityTests(raw) {
+    const bad = raw.filter((v) => !(v > 0 && Number.isFinite(v))).length;
+    if (bad) return { error: 'A lognormal distribution has only positive values.', nonPositive: bad };
+    const logs = raw.map(Math.log);
+    return { sw: shapiroWilk(logs), da: dagostinoPearson(logs), ad: andersonDarling(logs) };
+  }
+  // Which fits better, a normal or a lognormal distribution: each fitted by maximum likelihood and
+  // the two likelihoods scaled to sum to 1 (Burnham and Anderson 2002, section 6.7.2, the method
+  // GraphPad Prism uses). Both have two parameters, so these are the Akaike weights: the chance that
+  // each is the better of the two, not that either fits well. The lognormal likelihood keeps its
+  // 1/x factor, so both are likelihoods of the values as measured. Needs 3 positive values that differ.
+  function normalVsLognormal(raw) {
+    const n = raw.length;
+    if (n < 3) return { error: 'n must be >= 3' };
+    const bad = raw.filter((v) => !(v > 0 && Number.isFinite(v))).length;
+    if (bad) return { error: 'A lognormal distribution has only positive values.', nonPositive: bad };
+    const logs = raw.map(Math.log), m = mean(raw), ml = mean(logs);
+    const v = raw.reduce((s, x) => s + (x - m) * (x - m), 0) / n, vl = logs.reduce((s, x) => s + (x - ml) * (x - ml), 0) / n;
+    if (!(v > 0) || !(vl > 0)) return { error: 'the values do not differ' };
+    const llNormal = -n / 2 * (Math.log(2 * Math.PI * v) + 1);
+    const llLognormal = -logs.reduce((s, x) => s + x, 0) - n / 2 * (Math.log(2 * Math.PI * vl) + 1);
+    const d = llLognormal - llNormal; // log of (lognormal likelihood ÷ normal likelihood)
+    return { n, llNormal, llLognormal, logRatio: d, pNormal: 1 / (1 + Math.exp(d)), pLognormal: 1 / (1 + Math.exp(-d)) };
+  }
+
   // ---------- Grubbs' test ----------
   function grubbsOnce(a) {
     const n = a.length;
@@ -175,7 +204,7 @@ const StatNorm = (function (C) {
     return { test: "Grubbs' iterative (ESD)", alpha, outliers: removed, cleanedN: a.length, cleaned: a };
   }
 
-  return { shapiroWilk, dagostinoPearson, andersonDarling, grubbs, grubbsIterative };
+  return { shapiroWilk, dagostinoPearson, andersonDarling, grubbs, grubbsIterative, lognormalityTests, normalVsLognormal };
 })(typeof StatCore !== 'undefined' ? StatCore : require('./stats-core.js'));
 
 if (typeof module !== 'undefined' && module.exports) module.exports = StatNorm;

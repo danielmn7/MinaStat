@@ -2,6 +2,7 @@
 // the figure without colliding, compact figures keep the on-screen scale of full-width
 // ones, and the Column spacing toggle survives reopening and linked recomputation.
 // Run with: npm run test:ui
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -27,6 +28,9 @@ async function load(project) {
 }
 async function showGraph(spec) {
   await load({ tables: [], results: [], graphs: [{ id: 'fig', name: 'Figure', tableId: null, spec }], active: { view: 'graph', id: 'fig' } });
+  // The graph is attached after its view builder returns; its observer fits it in
+  // the rendering step. Measuring sooner compares unfitted SVGs at their defaults.
+  await run('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return measure();
 }
 // Every text box in figure (viewBox) units, measured from the actual rendered glyphs.
@@ -38,7 +42,10 @@ async function measure() {
       const r = el.getBoundingClientRect();
       return { s: el.textContent, l: (r.left - box.left) / k, r: (r.right - box.left) / k, t: (r.top - box.top) / k, b: (r.bottom - box.top) / k };
     });
-    return { W: vb.width, H: vb.height, scale: k, texts };
+    const canvas = document.querySelector('#graph-canvas'), css = getComputedStyle(canvas);
+    const availableWidth = canvas.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+    const availableHeight = canvas.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
+    return { W: vb.width, H: vb.height, scale: k, texts, availableWidth, availableHeight };
   })()`);
 }
 const overlaps = (a, b) => a.l < b.r - 0.5 && b.l < a.r - 0.5 && a.t < b.b - 0.5 && b.t < a.b - 0.5;
@@ -50,14 +57,17 @@ function layoutProblems(m) {
   });
   return out;
 }
+// The compact ribbon's quick button activates the original Column spacing checkbox,
+// so a real click on it exercises both the visible control and the original callback.
 async function clickCheckbox(label) {
+  assert.strictEqual(label, 'Compact (fit width to columns)', 'only the compact-spacing checkbox has a ribbon button');
   const point = await run(`(() => {
-    const row = Array.from(document.querySelectorAll('.graph-controls label.ctrl-row')).find((l) => l.textContent.trim() === ${JSON.stringify(label)});
-    if (!row) throw new Error('No checkbox labelled ' + ${JSON.stringify(label)});
-    const input = row.querySelector('input');
-    input.scrollIntoView({ block: 'center' });
-    const r = input.getBoundingClientRect();
-    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+    const button = document.querySelector('#graph-compact-toggle');
+    if (!button || button.disabled || !button.checkVisibility()) throw new Error('No usable compact spacing button');
+    const r = button.getBoundingClientRect();
+    const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2);
+    if (!button.contains(document.elementFromPoint(x, y))) throw new Error('Compact spacing button is covered');
+    return { x, y };
   })()`);
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
@@ -92,9 +102,22 @@ app.whenReady().then(async () => {
   await win.loadFile(path.join(root, 'index.html'));
   win.webContents.debugger.attach('1.3');
 
+  const resize = async (w, h) => {
+    win.setContentSize(w, h);
+    for (const end = Date.now() + 5000; !await run(`innerWidth === ${w} && innerHeight === ${h}`);) {
+      if (Date.now() > end) throw new Error('Timed out resizing to ' + w + ' x ' + h);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  // macOS can clamp the initial hidden window to the physical display. Resize
+  // explicitly and verify the renderer viewport before testing the width limit.
+  await resize(1400, 1100);
+
   // Scale reference: the same chart laid out across the full default width.
   const full = await showGraph({ chartType: 'bar', groups: two, opts: { title: 'Two groups', compactSpacing: false } });
   ok('full-width layout still fills the default 580-unit figure', full.W === 580);
+  ok('width-limited: full-width figure fills the available canvas width',
+    full.availableWidth / full.W < full.availableHeight / full.H && Math.abs(full.W * full.scale - full.availableWidth) < 0.5);
   for (const [name, spec] of Object.entries(fixtures)) {
     const before = errors.length;
     const m = await showGraph(spec);
@@ -106,6 +129,20 @@ app.whenReady().then(async () => {
     ok(name + ': every label stays inside the figure without colliding' + (problems.length ? ' — ' + problems.join('; ') : ''), problems.length === 0);
     ok(name + ': compact figure is shown at the scale of a full-width one', m.W < 580 && Math.abs(m.scale / full.scale - 1) < 0.005);
   }
+  // A short window makes the height the limit: both layouts must fill the canvas height and
+  // still share one on-screen scale (the 1400 x 1100 checks above are width-limited).
+  const fillsHeight = () => run(`(() => {
+    const c = document.querySelector('#graph-canvas'), s = c.querySelector('svg').getBoundingClientRect(), cs = getComputedStyle(c);
+    return Math.abs(s.height - (c.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom))) < 0.5;
+  })()`);
+  const [width0, height0] = win.getContentSize();
+  await resize(width0, 560);
+  const fullShort = await showGraph({ chartType: 'bar', groups: two, opts: { title: 'Two groups', compactSpacing: false } });
+  const fullFills = await fillsHeight();
+  const compactShort = await showGraph(fixtures['two bars with a significance bracket']);
+  ok('height-limited: compact and full-width figures fill the height at one scale', fullFills && await fillsHeight() &&
+    fullShort.scale < full.scale - 0.01 && compactShort.W < 580 && Math.abs(compactShort.scale / fullShort.scale - 1) < 0.005);
+  await resize(width0, height0);
   const compact = await showGraph(fixtures['two bars with a significance bracket']);
   ok('two-bar figure is less than half the default width', compact.W < 290);
 

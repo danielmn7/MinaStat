@@ -41,6 +41,6 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" \
-            --title "StatLab $VERSION" \
+            --title "MinaStat $VERSION" \
             --generate-notes \
-            dist/StatLab-Setup-"$VERSION".exe
+            dist/MinaStat-Setup-"$VERSION".exe

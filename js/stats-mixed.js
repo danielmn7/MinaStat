@@ -484,7 +484,30 @@ const StatMixed = (function (C, T) {
   //   ANOVA without the sphericity assumption: only the data of the two means compared,
   //     a paired t test when they hold the same subjects and Welch's t test when they
   //     hold different subjects.
+  // 'simpleBoth' / 'meansBoth': both directions of one kind in one analysis, as in
+  // StatTests.twoWayPosthoc (each comparison as its single direction gives it; one family
+  // for all by default, 'each' per row and column group or per factor; Tukey always 'each';
+  // Dunnett computed with Šídák and flagged dunnettReplaced).
   function twoWayRepeatedPosthoc(model, method = 'sidak', direction = 'colsWithinRow', opts = {}) {
+    if (direction === 'simpleBoth' || direction === 'meansBoth') {
+      const dunnettReplaced = method === 'dunnett', m = dunnettReplaced ? 'sidak' : method;
+      const families = m === 'tukey' ? 'each' : opts.families === 'each' ? 'each' : 'all';
+      const dirs = direction === 'simpleBoth' ? ['colsWithinRow', 'rowsWithinCol'] : ['colMeans', 'rowMeans'];
+      const parts = dirs.map((d) => twoWayRepeatedPosthoc(model, m, d, { families: 'each' }));
+      const comps = [];
+      parts.forEach((ph, k) => ph.comparisons.forEach((c) => { c.direction = dirs[k]; comps.push(c); }));
+      let familyCount = parts.reduce((s, ph) => s + ph.familyCount, 0);
+      if (families === 'all' && comps.length) {
+        const calc = m === 'tukey' || H.ADJUSTMENTS.includes(m) ? m : 'sidak';
+        H.finishComparisons(comps, calc, { k: comps[0].groups, ownDf: true });
+        familyCount = 1;
+      }
+      return {
+        method: m, requestedMethod: method, dunnettReplaced, direction, requestedDirection: direction, control: null,
+        comparisons: comps, dfError: null, perComparisonDf: true, families, familyCount, approximate: false,
+        basis: parts[0].basis, parts: dirs.map((d, k) => ({ direction: d, count: parts[k].comparisons.length })),
+      };
+    }
     const { a, b, rowNames, colNames, matching, cellN } = model;
     const fit = model._fit, used = model._used;
     const fromModel = model.mode === 'mixed' || model.sphericity;
@@ -570,8 +593,14 @@ const StatMixed = (function (C, T) {
     comps.forEach((c) => { const key = perBlock ? c.within : ''; if (!blocks.has(key)) blocks.set(key, []); blocks.get(key).push(c); });
     let approximate = false;
     const calc = method === 'tukey' || method === 'dunnett' || H.ADJUSTMENTS.includes(method) ? method : 'sidak';
+    // Tukey's critical value depends only on the number of means (the same for every family of
+    // one direction) and the df, so one table serves all families; with missing values every
+    // comparison has its own Kenward-Roger df, and the table interpolates between exact roots.
+    const crits = calc === 'tukey' && comps.length ? H.critTable(comps.map((c) => c.df), (df) => H.tukeyQCrit(comps[0].groups, df)) : null;
+    const critMemo = new Map();
     blocks.forEach((block) => {
-      const ctx = { k: block[0].groups, ownDf: true, intervals: false };
+      const ctx = { k: block[0].groups, ownDf: true, critMemo };
+      if (crits) ctx.crits = crits;
       if (calc === 'dunnett' && fromModel && block.length > 1) {
         // Correlations between the comparisons of one family, from the fitted model.
         const R = block.map((x, i) => block.map((y, j) => (i === j ? 1 : quad(x.L, fit.PhiA, y.L) / (x.se * y.se))));

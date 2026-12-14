@@ -1,5 +1,6 @@
 // Exercise hypothesis controls, reports, graphs and persistence in the real renderer.
 // Run with: npm run test:ui
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -106,7 +107,7 @@ app.whenReady().then(async () => {
         return getComputedStyle(control).display !== 'none' && rect.width > 100 && rect.height > 0 && rect.left >= modal.left && rect.right <= modal.right;
       })()`));
       if (test.mu0) await choose('#analyze-opts input[type="number"]', test.mu0, 'input');
-      if (test.student) await choose('#analyze-opts select', 'student');
+      if (test.student) await choose('#unpaired-variance', 'student'); // by id: the "Your data" questions are selects too
       await choose('#analyze-alternative', alternative);
       if (test === cases[0] && alternative === 'greater') await screenshot('one-tailed-options');
       await run(`document.querySelector('#analyze-go').click()`);
@@ -221,7 +222,7 @@ app.whenReady().then(async () => {
   ok('hypothesis group names render as text, not markup', (await resultDetails()).hypothesis.includes('High <treated> & "A"') && await run(`!document.querySelector('.result-card treated') && document.querySelector('.verdict').textContent.includes('<treated>')`));
 
   await fixture('column', ['A', 'B', 'C'], low.map((v) => [v, v + 1, v + 2]));
-  for (const name of ['One-way ANOVA', 'Kruskal-Wallis', 'Variance test', 'Normality tests', "Grubbs' outlier test", 'Descriptive statistics']) {
+  for (const name of ['One-way ANOVA', 'Kruskal-Wallis', 'Variance test', 'Normality and lognormality tests', "Grubbs' outlier test", 'Descriptive statistics']) {
     await openAnalysis(name);
     ok(name + ' does not offer inapplicable directional options', await run(`!document.querySelector('#analyze-alternative')`));
   }

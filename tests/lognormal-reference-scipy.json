@@ -1,0 +1,31 @@
+{
+  "generated": {
+    "scipy": "1.17.1"
+  },
+  "one": {
+    "skewed": {
+      "raw": {
+        "K2": 32.56903810930554,
+        "p": 8.466876675990404e-08,
+        "source": "scipy.stats.normaltest"
+      },
+      "logs": {
+        "K2": 0.1020105142733704,
+        "p": 0.9502736748006986,
+        "source": "scipy.stats.normaltest"
+      }
+    },
+    "symmetric": {
+      "raw": {
+        "K2": 0.158242672111218,
+        "p": 0.9239278118872147,
+        "source": "scipy.stats.normaltest"
+      },
+      "logs": {
+        "K2": 0.2541835006360819,
+        "p": 0.8806528687095346,
+        "source": "scipy.stats.normaltest"
+      }
+    }
+  }
+}

@@ -14,7 +14,7 @@
  * This module has two layers:
  *   - unzip()/parse()  : browser-only (uses DecompressionStream) — turns bytes into
  *                        a { path -> text } map and then interprets it.
- *   - interpret(files) : pure, no DOM/zip — maps the file map to StatLab table specs.
+ *   - interpret(files) : pure, no DOM/zip — maps the file map to MinaStat table specs.
  *                        Kept separate so it can be unit-tested in Node.
  *
  * interpret() returns { tableSpecs, warnings } where each tableSpec is shaped for
@@ -26,42 +26,9 @@ const PrismImport = (function () {
   'use strict';
 
   // ============================================================= ZIP reading
-  const u32 = (dv, o) => dv.getUint32(o, true);
-  const u16 = (dv, o) => dv.getUint16(o, true);
-  const SIG_EOCD = 0x06054b50, SIG_CEN = 0x02014b50, SIG_LOC = 0x04034b50;
-
-  // Parse a ZIP archive into a Map<path, {method, comp:Uint8Array}> without
-  // decompressing yet. Reads the central directory (authoritative sizes) and
-  // uses each local header only to locate the start of the compressed bytes.
-  function readZip(arrayBuffer) {
-    const bytes = new Uint8Array(arrayBuffer);
-    const dv = new DataView(arrayBuffer);
-    let eocd = -1;
-    const start = Math.max(0, bytes.length - 22 - 65536);
-    for (let i = bytes.length - 22; i >= start; i--) { if (u32(dv, i) === SIG_EOCD) { eocd = i; break; } }
-    if (eocd < 0) throw new Error('Not a valid .prism file (no ZIP end-of-directory record).');
-    const count = u16(dv, eocd + 10);
-    let off = u32(dv, eocd + 16);
-    const map = new Map();
-    for (let i = 0; i < count && off + 46 <= bytes.length; i++) {
-      if (u32(dv, off) !== SIG_CEN) break;
-      const method = u16(dv, off + 10);
-      const compSize = u32(dv, off + 20);
-      const nameLen = u16(dv, off + 28);
-      const extraLen = u16(dv, off + 30);
-      const commentLen = u16(dv, off + 32);
-      const localOff = u32(dv, off + 42);
-      const name = new TextDecoder().decode(bytes.subarray(off + 46, off + 46 + nameLen));
-      off += 46 + nameLen + extraLen + commentLen;
-      if (name.endsWith('/')) continue; // directory entry
-      if (u32(dv, localOff) !== SIG_LOC) continue;
-      const lNameLen = u16(dv, localOff + 26);
-      const lExtraLen = u16(dv, localOff + 28);
-      const dataStart = localOff + 30 + lNameLen + lExtraLen;
-      map.set(name, { method, comp: bytes.subarray(dataStart, dataStart + compSize) });
-    }
-    return map;
-  }
+  // js/zip.js reads the archive and checks every entry's CRC-32, so a damaged file is
+  // reported instead of importing changed numbers.
+  const ZipLib = typeof Zip !== 'undefined' ? Zip : require('./zip.js');
 
   async function inflateRaw(bytes) {
     if (typeof DecompressionStream === 'undefined') {
@@ -71,19 +38,15 @@ const PrismImport = (function () {
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
 
-  async function entryBytes(rec) {
-    if (rec.method === 0) return rec.comp;          // stored
-    if (rec.method === 8) return inflateRaw(rec.comp); // deflate
-    throw new Error('Unsupported ZIP compression method ' + rec.method + ' in .prism file.');
-  }
-
   // Browser entry point: bytes -> { tableSpecs, warnings }
   async function parse(arrayBuffer) {
-    const zip = readZip(arrayBuffer);
+    let entries;
+    try { entries = ZipLib.list(new Uint8Array(arrayBuffer)); }
+    catch (e) { throw new Error('Not a valid .prism file (' + e.message + ')'); }
     const files = {};
     const decoder = new TextDecoder('utf-8');
-    for (const [name, rec] of zip) {
-      if (/\.(json|csv)$/i.test(name)) files[name] = decoder.decode(await entryBytes(rec));
+    for (const entry of entries) {
+      if (/\.(json|csv)$/i.test(entry.name)) files[entry.name] = decoder.decode(await ZipLib.extract(entry, inflateRaw));
     }
     return interpret(files);
   }
@@ -310,7 +273,7 @@ const PrismImport = (function () {
     });
     if (table.format === 'xy' && table.dataFormat && table.dataFormat !== 'y_replicates') {
       L.push('');
-      L.push('(This Prism table stored summarized values (' + prettyDataFormat(table.dataFormat) + '); StatLab imported the central value for each point.)');
+      L.push('(This Prism table stored summarized values (' + prettyDataFormat(table.dataFormat) + '); MinaStat imported the central value for each point.)');
     }
     if (projectInfo) { L.push(''); L.push('Project info:'); projectInfo.split('\n').forEach((t) => L.push('  ' + t)); }
     L.push('');
@@ -346,7 +309,7 @@ const PrismImport = (function () {
     return { tableSpecs, warnings };
   }
 
-  return { parse, interpret, readZip, entryBytes, _csvParse: csvParse };
+  return { parse, interpret, _csvParse: csvParse };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = PrismImport;

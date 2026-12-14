@@ -1,5 +1,5 @@
 /*
- * stats-tests.js — Parametric & rank-based hypothesis tests for StatLab
+ * stats-tests.js — Parametric & rank-based hypothesis tests for MinaStat
  * Depends on StatCore.
  */
 const StatTests = (function (C) {
@@ -356,13 +356,30 @@ const StatTests = (function (C) {
     return adj;
   }
 
+  // Holm (1979) step-down with Bonferroni's formula at each step: the r-th smallest of m
+  // P values (r from 1) becomes (m − r + 1)·p, held at least as large as the one before
+  // and capped at 1. What R's p.adjust(method = "holm") returns.
+  function holmBonferroni(rawPs) {
+    const m = rawPs.length;
+    const order = rawPs.map((p, i) => [p, i]).sort((a, b) => a[0] - b[0]);
+    const adj = new Array(m);
+    let prev = 0;
+    for (let r = 0; r < m; r++) {
+      const [p, idx] = order[r];
+      const a = Math.min(1, Math.max(prev, (m - r) * p));
+      adj[idx] = a; prev = a;
+    }
+    return adj;
+  }
+
   // Adjust a family of p-values. 'none'/'lsd' leave them unadjusted (Fisher's LSD,
   // uncorrected Dunn). The FDR methods return q-values: the smallest false-discovery
   // rate Q at which that comparison would be called a discovery.
   //   fdr-bh  Benjamini & Hochberg (1995)
   //   fdr-by  Benjamini & Yekutieli (2001), valid under any dependence
   //   fdr-bky Benjamini, Krieger & Yekutieli (2006) two-stage adaptive step-up
-  const ADJUSTMENTS = ['none', 'lsd', 'bonferroni', 'sidak', 'holm-sidak', 'fdr-bh', 'fdr-bky', 'fdr-by'];
+  //   holm    Holm-Bonferroni step-down (project version 24)
+  const ADJUSTMENTS = ['none', 'lsd', 'bonferroni', 'sidak', 'holm-sidak', 'holm', 'fdr-bh', 'fdr-bky', 'fdr-by'];
   function stepUpRejections(sorted, level, m0) {
     let r = 0;
     for (let i = 0; i < sorted.length; i++) if (sorted[i] <= (i + 1) * level / m0) r = i + 1;
@@ -383,6 +400,7 @@ const StatTests = (function (C) {
     if (method === 'bonferroni') return ps.map((p) => Math.min(1, p * m));
     if (method === 'sidak') return ps.map((p) => 1 - Math.pow(1 - p, m));
     if (method === 'holm-sidak') return holmSidak(ps);
+    if (method === 'holm') return holmBonferroni(ps);
     const order = ps.map((p, i) => [p, i]).sort((a, b) => a[0] - b[0]);
     const sorted = order.map((o) => o[0]);
     const q = new Array(m);
@@ -402,6 +420,73 @@ const StatTests = (function (C) {
     const adj = new Array(m);
     order.forEach(([, idx], r) => { adj[idx] = q[r]; });
     return adj;
+  }
+
+  // Multiple t tests: one two-group test per item (a row of a grouped table), then one
+  // correction over the rows that could be tested. As in Prism's "Multiple t tests (and
+  // nonparametric tests)", each row is analyzed from its own values only; nothing is
+  // pooled across rows. Every P value is two-tailed.
+  //   items       [{ label, aName, bName, a, b }]; a and b keep each value's position
+  //               (blank = null or ''), because the paired tests match by position
+  //   test        welch | student | paired | mannwhitney | wilcoxon | perm-welch | perm-paired
+  //               (the last two: permutation tests, permWelchT and permPaired)
+  //   correction  one of ADJUSTMENTS; 'none' judges each row on its own P value
+  // A row that cannot be tested carries `error` and stays out of the family, so it
+  // does not make the correction stricter for the rows that were tested.
+  const ROW_TESTS = ['welch', 'student', 'paired', 'mannwhitney', 'wilcoxon', 'perm-welch', 'perm-paired'];
+  function multipleTests(items, opts = {}) {
+    const test = opts.test === undefined ? 'welch' : opts.test;
+    const correction = opts.correction === undefined ? 'holm-sidak' : opts.correction;
+    if (!ROW_TESTS.includes(test)) throw new Error('Unknown test for multiple t tests: ' + test);
+    if (!ADJUSTMENTS.includes(correction)) throw new Error('Unknown multiple-comparison correction: ' + correction);
+    const matched = test === 'paired' || test === 'wilcoxon' || test === 'perm-paired';
+    const present = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v));
+    const median = (arr) => (arr.length ? quantile(arr.slice().sort((x, y) => x - y), 0.5) : NaN);
+    const rows = items.map((item) => {
+      let a = clean(item.a), b = clean(item.b);
+      const out = { label: item.label, a: item.aName, b: item.bName };
+      if (matched) {
+        // Only complete pairs take part, so the summaries describe the values tested.
+        const n = Math.min(item.a.length, item.b.length), pa = [], pb = [];
+        for (let i = 0; i < n; i++) if (present(item.a[i]) && present(item.b[i])) { pa.push(Number(item.a[i])); pb.push(Number(item.b[i])); }
+        a = pa; b = pb; out.pairs = a.length;
+      }
+      Object.assign(out, {
+        n1: a.length, n2: b.length, mean1: a.length ? mean(a) : NaN, mean2: b.length ? mean(b) : NaN,
+        sd1: a.length > 1 ? sd(a) : NaN, sd2: b.length > 1 ? sd(b) : NaN, median1: median(a), median2: median(b),
+      });
+      if (test === 'welch' || test === 'student') {
+        if (a.length < 2 || b.length < 2) return Object.assign(out, { error: 'needs at least two values in each group' });
+        const r = unpairedT(a, b, test === 'welch');
+        if (![r.t, r.df, r.p].every(Number.isFinite) || !(r.se > 0) || !(r.df > 0)) return Object.assign(out, { error: 'both groups have no spread, so the test is undefined' });
+        return Object.assign(out, { diff: r.diff, se: r.se, stat: r.t, df: r.df, ci95lo: r.ci95lo, ci95hi: r.ci95hi, pRaw: r.p });
+      }
+      if (test === 'paired') {
+        if (a.length < 2) return Object.assign(out, { error: 'needs at least two matched pairs' });
+        const r = pairedT(a, b);
+        if (![r.t, r.p].every(Number.isFinite) || !(r.semDiff > 0)) return Object.assign(out, { error: 'every pair differs by the same amount, so the test is undefined' });
+        return Object.assign(out, { diff: r.meanDiff, se: r.semDiff, stat: r.t, df: r.df, ci95lo: r.ci95lo, ci95hi: r.ci95hi, pRaw: r.p });
+      }
+      if (test === 'mannwhitney') {
+        if (a.length < 1 || b.length < 1) return Object.assign(out, { error: 'needs at least one value in each group' });
+        const r = mannWhitney(a, b);
+        if (!Number.isFinite(r.p)) return Object.assign(out, { error: 'the test is undefined for these values' });
+        return Object.assign(out, { stat: r.U, method: r.method, pRaw: r.p });
+      }
+      if (test === 'perm-welch' || test === 'perm-paired') {
+        const r = test === 'perm-welch' ? permWelchT(a, b) : permPaired(a, b);
+        if (r.error) return Object.assign(out, { error: r.error });
+        return Object.assign(out, { diff: test === 'perm-welch' ? r.diff : r.meanDiff, stat: r.t, method: r.method, pRaw: r.p });
+      }
+      if (a.length < 1) return Object.assign(out, { error: 'needs at least one matched pair' });
+      const r = wilcoxonSignedRank(a, b);
+      if (!Number.isFinite(r.p)) return Object.assign(out, { error: 'every pair is identical, so the test is undefined' });
+      return Object.assign(out, { stat: r.W, method: r.method, pRaw: r.p });
+    });
+    const tested = rows.filter((r) => !r.error);
+    const adj = adjustP(tested.map((r) => r.pRaw), correction);
+    tested.forEach((r, i) => { r.p = adj[i]; r.sig = adj[i] < 0.05; });
+    return { test, correction, rows, tested: tested.length };
   }
 
   // E[fn(u)] for u = sqrt(chi²_df / df), the ratio of an estimated SD to the true SD.
@@ -432,17 +517,91 @@ const StatTests = (function (C) {
     return Math.max(0, Math.min(1, 1 - cdf));
   }
 
-  // Solve tail(x) = alpha for a decreasing tail probability (bracketed false position,
-  // Illinois variant: a handful of evaluations instead of dozens of bisections).
-  function criticalValue(tail, alpha = 0.05) {
-    let lo = 0, flo = 1 - alpha, hi = 4, fhi = tail(hi) - alpha;
-    while (fhi > 0 && hi < 1e6) { lo = hi; flo = fhi; hi *= 2; fhi = tail(hi) - alpha; }
-    for (let it = 0; it < 60 && hi - lo > 1e-10 * hi; it++) {
-      const x = (lo * fhi - hi * flo) / (fhi - flo), fx = tail(x) - alpha;
+  // Solve tail(x) = alpha for a decreasing tail probability: bracketed false position on
+  // log(tail), which is nearly straight across the bracket, so it needs about a third fewer
+  // evaluations than on the tail itself; it stops once two successive estimates agree to 1e-12.
+  // Optional lo0 / hi0 narrow the starting bracket: lo0 is used only when tail(lo0) is
+  // above alpha; hi0 is still widened if its tail is not below alpha.
+  function criticalValue(tail, alpha = 0.05, lo0, hi0) {
+    const la = Math.log(alpha), f = (x) => Math.log(Math.max(tail(x), 1e-300)) - la;
+    let lo = 0, flo = -la, hi = 4;
+    if (lo0 > 0) { const v = f(lo0); if (v > 0) { lo = lo0; flo = v; } }
+    if (hi0 > lo) hi = hi0;
+    let fhi = f(hi);
+    while (fhi > 0 && hi < 1e6) { lo = hi; flo = fhi; hi *= 2; fhi = f(hi); }
+    // Illinois rule: halve the value at the end that is kept only when it has been kept twice
+    // in a row. Halving it at every step turns the search into a bisection (one bit per step).
+    let moved = 0, prev = NaN, x = (lo * fhi - hi * flo) / (fhi - flo);
+    for (let it = 0; it < 60 && !(Math.abs(x - prev) <= 1e-12 * x) && hi - lo > 1e-12 * hi; it++) {
+      const fx = f(x);
       if (fx === 0) return x;
-      if (fx > 0) { lo = x; flo = fx; fhi /= 2; } else { hi = x; fhi = fx; flo /= 2; }
+      if (fx > 0) { lo = x; flo = fx; if (moved === 1) fhi /= 2; moved = 1; } else { hi = x; fhi = fx; if (moved === -1) flo /= 2; moved = -1; }
+      prev = x; x = (lo * fhi - hi * flo) / (fhi - flo);
     }
-    return (lo * fhi - hi * flo) / (fhi - flo);
+    return x;
+  }
+
+  // Critical values at the degrees of freedom of one family, as Map df → value. `solve(df)` is
+  // the exact root (criticalValue on the studentized range or Dunnett distribution), which costs
+  // several distribution evaluations, about 2 ms each. A mixed model can give every comparison
+  // its own Kenward-Roger df, and solving each one made a large table take seconds. Up to
+  // CRIT_DIRECT different df are solved one by one; beyond that the values are read from a
+  // Chebyshev interpolant in 1/df through CRIT_NODES exact roots. The interpolant is used only
+  // where it agrees with exact roots at both ends and the middle of the df range to CRIT_TOL
+  // (relative); otherwise the range is halved and each half is fitted again. P values are never
+  // interpolated: only the half-width of a 95% interval uses these values.
+  const CRIT_DIRECT = 16, CRIT_NODES = 8, CRIT_TOL = 1e-7;
+  function critTable(dfs, solve) {
+    const out = new Map();
+    const exact = (df) => { if (!out.has(df)) out.set(df, solve(df)); return out.get(df); };
+    const fill = (list, depth) => {
+      if (list.length <= CRIT_DIRECT || depth >= 6) { list.forEach(exact); return; }
+      const lo = 1 / list[list.length - 1], hi = 1 / list[0];
+      const xs = [], ys = [], ws = [];
+      for (let j = 0; j < CRIT_NODES; j++) {
+        const th = (2 * j + 1) * Math.PI / (2 * CRIT_NODES);
+        xs.push((lo + hi) / 2 + (hi - lo) / 2 * Math.cos(th));
+        ys.push(solve(1 / xs[j]));
+        ws.push((j % 2 ? -1 : 1) * Math.sin(th));
+      }
+      // Barycentric form for Chebyshev points of the first kind.
+      const at = (x) => {
+        let num = 0, den = 0;
+        for (let j = 0; j < CRIT_NODES; j++) { const d = x - xs[j]; if (d === 0) return ys[j]; const w = ws[j] / d; num += w * ys[j]; den += w; }
+        return num / den;
+      };
+      const probes = [list[0], list[list.length >> 1], list[list.length - 1]];
+      if (probes.every((df) => Math.abs(at(1 / df) - exact(df)) <= CRIT_TOL * Math.abs(exact(df)))) {
+        list.forEach((df) => { if (!out.has(df)) out.set(df, at(1 / df)); });
+        return;
+      }
+      const mid = (lo + hi) / 2;
+      fill(list.filter((df) => 1 / df > mid), depth + 1);
+      fill(list.filter((df) => 1 / df <= mid), depth + 1);
+    };
+    fill([...new Set(dfs)].sort((x, y) => x - y), 0);
+    return out;
+  }
+  // The studentized range q that Tukey's test needs for 95% with k means and df degrees of freedom.
+  const tukeyQCrit = (k, df) => criticalValue((q) => C.tukeyP(q, k, df), 0.05);
+  // The t multiplier of a 95% interval for the methods that adjust a t quantile: Bonferroni and
+  // Šídák for m comparisons, and Fisher's LSD / no correction. null for every other method.
+  const T_CRIT_METHODS = ['bonferroni', 'sidak', 'lsd', 'none'];
+  function tCritFor(method, m, df) {
+    const alpha = 0.05;
+    const tail = method === 'bonferroni' ? alpha / m : method === 'sidak' ? 1 - Math.pow(1 - alpha, 1 / m) : (method === 'lsd' || method === 'none') ? alpha : null;
+    return tail == null ? null : C.studentTinv(1 - tail / 2, df);
+  }
+  // Dunnett's 95% critical value for m comparisons against one control. It lies between the
+  // single-comparison t quantile and Šídák's (Šídák's inequality holds for any correlation), and
+  // starting from that bracket takes about a sixth of the distribution evaluations that [0, 4] does.
+  const dunnettCrit = (m, df, lambdas) => criticalValue((d) => dunnettP(d, m, df, lambdas), 0.05, C.studentTinv(0.975, df), tCritFor('sidak', m, df));
+  // Each comparison's 95% interval from a critical multiplier; none when the method defines none.
+  function setIntervals(items, crit) {
+    items.forEach((c) => {
+      if (crit == null) { delete c.ci95lo; delete c.ci95hi; return; }
+      c.ci95lo = c.diff - crit * c.se; c.ci95hi = c.diff + crit * c.se;
+    });
   }
 
   const WELCH_METHODS = ['games-howell', 'tamhane-t2', 'dunnett-t3'];
@@ -452,22 +611,23 @@ const StatTests = (function (C) {
   // ctx.k = number of means in the family (studentized range); ctx.means orders the
   // Newman–Keuls ranges; ctx.lambdas carries the Dunnett correlation structure.
   // ctx.ownDf says each comparison may have its own df (the quick solver is then used
-  // for Tukey critical values); ctx.intervals === false skips the intervals.
+  // for Tukey critical values); ctx.intervals === false skips the intervals. ctx.crits
+  // (Map df → critical value, from critTable) lets several families share one table.
   function finishComparisons(items, method, ctx) {
     const m = items.length, alpha = 0.05;
-    const cache = new Map();
-    const cached = (key, fn) => { if (!cache.has(key)) cache.set(key, fn()); return cache.get(key); };
     const wantIntervals = ctx.intervals !== false;
     const interval = (c, crit) => { if (!wantIntervals) return; crit = crit(); c.ci95lo = c.diff - crit * c.se; c.ci95hi = c.diff + crit * c.se; };
+    // Critical values for every df of the family, solved (or interpolated) once.
+    const table = (solve) => (!wantIntervals ? null : ctx.crits || critTable(items.map((c) => c.df), solve));
     items.forEach((c) => { c.t = c.diff / c.se; c.pRaw = C.studentTtwoTailP(c.t, c.df); });
     if (method === 'tukey' || method === 'games-howell') {
       // Tukey shares one df, so the historical bisection runs once; Games–Howell has a
       // df per pair and uses the quicker solver.
-      const qcrit = (df) => method === 'tukey' && !ctx.ownDf ? C.tukeyInv(1 - alpha, ctx.k, df) : criticalValue((q) => C.tukeyP(q, ctx.k, df), alpha);
+      const crits = table((df) => (method === 'tukey' && !ctx.ownDf ? C.tukeyInv(1 - alpha, ctx.k, df) : tukeyQCrit(ctx.k, df)));
       items.forEach((c) => {
         c.q = Math.SQRT2 * Math.abs(c.t);
         c.p = C.tukeyP(c.q, ctx.k, c.df);
-        interval(c, () => cached(c.df, () => qcrit(c.df)) / Math.SQRT2);
+        interval(c, () => crits.get(c.df) / Math.SQRT2);
       });
     } else if (method === 'snk') {
       // Newman–Keuls: each pair is referred to the studentized range for the number
@@ -484,9 +644,19 @@ const StatTests = (function (C) {
       });
       return items;
     } else if (method === 'dunnett') {
+      // ctx.critMemo (a Map kept by the caller) shares values between families with the same
+      // size, df and correlations, as complete balanced data gives every row.
+      const memo = ctx.critMemo, lam = ctx.lambdas ? ctx.lambdas.map((l) => l.toPrecision(12)).join() : '';
+      const crits = table((df) => {
+        const key = m + '|' + df + '|' + lam;
+        if (memo && memo.has(key)) return memo.get(key);
+        const v = dunnettCrit(m, df, ctx.lambdas);
+        if (memo) memo.set(key, v);
+        return v;
+      });
       items.forEach((c) => {
         c.p = dunnettP(Math.abs(c.t), m, c.df, ctx.lambdas);
-        interval(c, () => cached(c.df, () => criticalValue((d) => dunnettP(d, m, c.df, ctx.lambdas), alpha)));
+        interval(c, () => crits.get(c.df));
       });
     } else if (method === 'tamhane-t2') {
       items.forEach((c) => {
@@ -494,16 +664,16 @@ const StatTests = (function (C) {
         interval(c, () => C.studentTinv(1 - (1 - Math.pow(1 - alpha, 1 / m)) / 2, c.df));
       });
     } else if (method === 'dunnett-t3') {
+      const crits = table((df) => criticalValue((x) => smmP(x, m, df), alpha));
       items.forEach((c) => {
         c.p = smmP(Math.abs(c.t), m, c.df);
-        interval(c, () => cached(c.df, () => criticalValue((x) => smmP(x, m, c.df), alpha)));
+        interval(c, () => crits.get(c.df));
       });
     } else {
       const adj = adjustP(items.map((c) => c.pRaw), method);
       items.forEach((c, idx) => {
         c.p = adj[idx];
-        const tail = method === 'bonferroni' ? alpha / m : method === 'sidak' ? 1 - Math.pow(1 - alpha, 1 / m) : (method === 'lsd' || method === 'none') ? alpha : null;
-        if (tail != null) interval(c, () => C.studentTinv(1 - tail / 2, c.df));
+        if (T_CRIT_METHODS.includes(method)) interval(c, () => tCritFor(method, m, c.df));
       });
     }
     items.forEach((c) => { c.sig = c.p < alpha; });
@@ -820,6 +990,109 @@ const StatTests = (function (C) {
   }
   function maxUSafe(n1, n2) { return n1 * n2 <= 40000; }
 
+  // ---------- lognormal data ----------
+  // How many values of each group a lognormal analysis cannot take: zero, negative or not finite.
+  function nonPositive(...groups) { return groups.map((g) => g.filter((v) => !(v > 0 && Number.isFinite(v))).length); }
+  // Geometric mean, geometric SD and the 95% CI of the geometric mean, from the natural logarithms.
+  function geometricSummary(logs) {
+    const n = logs.length, m = mean(logs), s = n > 1 ? sd(logs, m) : NaN;
+    const half = n > 1 ? C.studentTinv(0.975, n - 1) * s / Math.sqrt(n) : NaN;
+    return { n, gmean: Math.exp(m), gsd: Math.exp(s), gmLo: Math.exp(m - half), gmHi: Math.exp(m + half) };
+  }
+  // Lognormal t test (GraphPad Prism 10.5 and later, distribution assumption "Lognormal"; Motulsky
+  // et al., Pharmacol Rev 2025): the unpaired t test, Student's or Welch's, on the logarithms of the
+  // values, reported back on the original scale. The difference of the mean logarithms and its
+  // interval become the ratio of the geometric means (first ÷ second) and its interval; t, df and P
+  // do not depend on the base of the logarithm. A zero or negative value returns { error }.
+  function lognormalT(raw1, raw2, welch = false, alternative = 'two-sided') {
+    C.validateAlternative(alternative);
+    const a = clean(raw1), b = clean(raw2), bad = nonPositive(a, b);
+    if (bad[0] || bad[1]) return { error: 'A lognormal distribution has only positive values.', nonPositive: bad };
+    const la = a.map(Math.log), lb = b.map(Math.log);
+    const r = unpairedT(la, lb, welch, alternative), g1 = geometricSummary(la), g2 = geometricSummary(lb);
+    return {
+      test: welch ? "Lognormal Welch's t test" : 'Lognormal t test', n1: r.n1, n2: r.n2,
+      gmean1: g1.gmean, gmean2: g2.gmean, gsd1: g1.gsd, gsd2: g2.gsd, gm1lo: g1.gmLo, gm1hi: g1.gmHi, gm2lo: g2.gmLo, gm2hi: g2.gmHi,
+      ratio: Math.exp(r.diff), ci95lo: Math.exp(r.ci95lo), ci95hi: Math.exp(r.ci95hi),
+      logDiff: r.diff, se: r.se, t: r.t, df: r.df, p: r.p, welch, alternative,
+    };
+  }
+  // Lognormal one-way ANOVA (GraphPad Prism 10.5 and later, distribution assumption "Lognormal";
+  // GraphPad Statistics Guide, "How lognormal ANOVA differs"; Motulsky et al., Pharmacol Rev 2025):
+  // the one-way ANOVA, with its Welch and Brown–Forsythe lines, on the natural logarithms of the
+  // values. Its null hypothesis is equal geometric means; the ordinary F assumes equal geometric SDs.
+  // Each group is described by its geometric mean with the 95% CI from its own logarithms and its
+  // geometric SD (geometricSummary, as the lognormal t test). `logs` are the groups of logarithms, for
+  // the comparisons (posthoc(anova, …), then lognormalRatios) and the spread tests. A zero or negative
+  // value refuses the analysis, as lognormalT does. Groups are { name, values } or bare arrays.
+  function lognormalANOVA(groups) {
+    const named = groups.map((g, i) => (Array.isArray(g) ? { name: 'Group ' + (i + 1), values: clean(g) } : { name: g.name !== undefined ? g.name : 'Group ' + (i + 1), values: clean(g.values) }));
+    const bad = nonPositive(...named.map((g) => g.values));
+    if (bad.some(Boolean)) return { error: 'A lognormal distribution has only positive values.', nonPositive: bad };
+    const logs = named.map((g) => ({ name: g.name, values: g.values.map(Math.log) }));
+    return { test: 'Lognormal one-way ANOVA', logs, anova: oneWayANOVA(logs), geo: logs.map((g) => Object.assign({ name: g.name }, geometricSummary(g.values))) };
+  }
+  // Comparisons made on the logarithms (posthoc on a lognormalANOVA's `anova`), back on the original
+  // scale: each difference of mean logarithms (first − second; for a control family the group − the
+  // control) and its interval become the ratio of the geometric means (first ÷ second) and its
+  // interval, exp of each. P values, q or t, df and significance are unchanged, and a method without
+  // an interval (Holm, Holm-Šídák, Newman-Keuls, FDR) keeps none. Returns a copy.
+  function lognormalRatios(ph) {
+    const ex = (v) => (Number.isFinite(v) ? Math.exp(v) : v);
+    return Object.assign({}, ph, { comparisons: ph.comparisons.map((c) => Object.assign({}, c, { ratio: ex(c.diff), ratioLo: ex(c.ci95lo), ratioHi: ex(c.ci95hi) })) });
+  }
+  // Hodges–Lehmann estimate of the shift between two groups, the median of all n1·n2 differences
+  // a_i − b_j, with its distribution-free interval: the differences in order, cut where the
+  // Mann–Whitney U distribution leaves at most α/2 in each tail (Lehmann 1963; Bauer 1972), as R's
+  // wilcox.test(conf.int = TRUE) computes it for untied data and as GraphPad Prism describes it
+  // (Klotz, pp. 312–313). The cut comes from the exact U distribution of untied data while n1·n2 is
+  // small enough for it, as the Mann–Whitney P does (maxUSafe); beyond that from the normal
+  // approximation with a continuity correction. U moves in steps, so the interval is the narrowest
+  // reaching at least the level asked for (R 4.6's rule) and `level` is the level it reaches. When no
+  // interval narrower than the whole line reaches it (3 values against 3 at 95%), there is no
+  // finite interval: lo = −∞, hi = ∞, level 1 and `unbounded`, as R returns.
+  const HL_MAX_PAIRS = 4e6;
+  function hodgesLehmann(raw1, raw2, conf = 0.95) {
+    const a = clean(raw1), b = clean(raw2), n1 = a.length, n2 = b.length, mn = n1 * n2;
+    if (!n1 || !n2) return { error: 'Each group needs at least one value.' };
+    if (mn > HL_MAX_PAIRS) return { error: 'Too many values: more than ' + HL_MAX_PAIRS.toLocaleString('en-US') + ' pairs of values to compare.' };
+    const d = new Float64Array(mn);
+    let k = 0;
+    for (const x of a) for (const y of b) d[k++] = x - y;
+    d.sort();
+    const estimate = mn % 2 ? d[(mn - 1) / 2] : (d[mn / 2 - 1] + d[mn / 2]) / 2;
+    const half = (1 - conf) / 2;
+    // qu: the smallest q with P(U ≤ q) > α/2 (R 4.6's wilcox.test, with its 10·ε allowance for
+    // rounding); the interval runs from the qu-th smallest difference to the qu-th largest and
+    // reaches the level 1 − 2·P(U ≤ qu − 1).
+    let qu, below, method;
+    if (maxUSafe(n1, n2)) {
+      const counts = mannWhitneyCounts(n1, n2);
+      let total = 0; for (let i = 0; i < counts.length; i++) total += counts[i];
+      let cum = 0;
+      qu = 0;
+      while (qu < counts.length && (cum + counts[qu]) / total <= half + 10 * Number.EPSILON) { cum += counts[qu]; qu++; }
+      below = cum / total;
+      method = 'exact';
+    } else {
+      const sigma = Math.sqrt(mn * (n1 + n2 + 1) / 12);
+      qu = Math.max(0, Math.floor(mn / 2 - 0.5 - C.normalInv(1 - half) * sigma) + 1);
+      below = C.normalCDF((qu - 0.5 - mn / 2) / sigma);
+      method = 'normal approximation';
+    }
+    if (qu < 1) return { n1, n2, estimate, lo: -Infinity, hi: Infinity, level: 1, method, unbounded: true };
+    return { n1, n2, estimate, lo: d[qu - 1], hi: d[mn - qu], level: 1 - 2 * below, method };
+  }
+  // For the Mann–Whitney test on lognormal data, whose U and P do not change with the logarithms
+  // (they keep the order of the values): the Hodges–Lehmann shift of the logarithms reported back as
+  // a ratio, first ÷ second. That is the median of all ratios a_i / b_j, with its interval.
+  function hodgesLehmannRatio(raw1, raw2, conf = 0.95) {
+    const a = clean(raw1), b = clean(raw2), bad = nonPositive(a, b);
+    if (bad[0] || bad[1]) return { error: 'A lognormal distribution has only positive values.', nonPositive: bad };
+    const r = hodgesLehmann(a.map(Math.log), b.map(Math.log), conf);
+    return r.error ? r : Object.assign({ n1: r.n1, n2: r.n2, ratio: Math.exp(r.estimate), lo: Math.exp(r.lo), hi: Math.exp(r.hi), level: r.level, method: r.method }, r.unbounded ? { unbounded: true } : {});
+  }
+
   // ---------- Wilcoxon signed-rank (paired) ----------
   function wilcoxonSignedRank(raw1, raw2, alternative = 'two-sided') {
     C.validateAlternative(alternative);
@@ -1018,6 +1291,279 @@ const StatTests = (function (C) {
       method, comparisons: raw.map((r, idx) => ({
         a: names[r.i], b: names[r.j], z: r.z, pRaw: r.p, p: adj[idx], sig: adj[idx] < 0.05,
       })),
+    };
+  }
+
+  // ---------- permutation tests ----------
+  // The P value comes from rearranging the values themselves, not from a t or F table, so
+  // normality is not assumed (the AHA journals' statistical recommendations name
+  // "non-parametric tests or permutation analysis" for small groups). With no difference
+  // between the groups, every rearrangement of the values among them is equally likely; P is
+  // the share of rearrangements whose statistic is at least as extreme as the observed one.
+  //   Two groups: Welch's t. Being studentized, it keeps the test sound when the SDs differ
+  //   (Janssen 1997, Stat Probab Lett 36:9–21).
+  //   Matched pairs: the sign of each pair's difference is flipped. The sum of the
+  //   differences orders the rearrangements exactly as the paired t does.
+  //   Three or more groups: Welch's F.
+  // Every rearrangement is counted when there are at most PERM_EXACT_MAX of them (exact P).
+  // Otherwise PERM_RESAMPLES random rearrangements from a fixed seed give (b + 1) / (B + 1)
+  // (Phipson & Smyth 2010, Stat Appl Genet Mol Biol 9:39), so the same data always give the
+  // same P value. Two-sided P counts |statistic| ≥ |observed|.
+  const PERM_EXACT_MAX = 200000, PERM_RESAMPLES = 100000, PERM_SEED = 0x5eed2026;
+  function permSettings(opts) {
+    const exactMax = opts.exactMax === undefined ? PERM_EXACT_MAX : opts.exactMax;
+    const resamples = opts.resamples === undefined ? PERM_RESAMPLES : opts.resamples;
+    const seed = opts.seed === undefined ? PERM_SEED : opts.seed;
+    if (!(exactMax >= 0) || !Number.isInteger(resamples) || resamples < 1 || !Number.isInteger(seed)) throw new Error('Invalid permutation settings.');
+    return { exactMax, resamples, seed };
+  }
+  // mulberry32: a small seeded generator, uniform on [0, 1).
+  function seededRandom(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // Whether a rearrangement's statistic is at least as extreme as the observed one. The
+  // tolerance lets a rearrangement equal to the observed one, summed in another order, count.
+  function permExtreme(obs, alternative) {
+    const tol = Number.isFinite(obs) ? 1e-9 * Math.max(1, Math.abs(obs)) : 0;
+    if (alternative === 'greater') return (s) => s >= obs - tol;
+    if (alternative === 'less') return (s) => s <= obs + tol;
+    const a = Math.abs(obs);
+    return (s) => Math.abs(s) >= a - tol;
+  }
+  // n! / (n_1! n_2! …): the number of ways to share n values among groups of these sizes;
+  // Infinity once it passes `limit`.
+  function permCount(sizes, limit) {
+    let c = 1, n = 0;
+    for (const k of sizes) for (let i = 1; i <= k; i++) { n++; c = c * n / i; if (c > limit) return Infinity; }
+    return Math.round(c);
+  }
+  // Results are kept for the values and settings they came from: an analysis is recomputed
+  // whenever its result, its graph or a figure is drawn.
+  const permCache = new Map();
+  function permCached(key, run) {
+    if (permCache.has(key)) return Object.assign({}, permCache.get(key));
+    const out = run();
+    permCache.set(key, out);
+    if (permCache.size > 400) permCache.delete(permCache.keys().next().value);
+    return Object.assign({}, out);
+  }
+  const PERM_INFO = (set, total) => (total <= set.exactMax ? { method: 'exact', rearrangements: total } : { method: 'monte-carlo', rearrangements: total, resamples: set.resamples, seed: set.seed });
+  // Welch's t from each group's count, sum and sum of squares (values centred on the pooled
+  // mean, so the sums stay small). No spread in either group: ±Infinity, or 0 for equal means.
+  function welchTFromSums(n1, s1, q1, n2, s2, q2) {
+    const m1 = s1 / n1, m2 = s2 / n2;
+    const v1 = Math.max(0, (q1 - s1 * m1) / (n1 - 1)), v2 = Math.max(0, (q2 - s2 * m2) / (n2 - 1));
+    const se = Math.sqrt(v1 / n1 + v2 / n2), d = m1 - m2;
+    return se > 0 ? d / se : d > 0 ? Infinity : d < 0 ? -Infinity : 0;
+  }
+  // Welch's F (as in oneWayANOVA) from each group's count, sum and sum of squares. A group
+  // without spread makes F undefined; such a rearrangement counts as extreme (Infinity),
+  // which can only make P larger.
+  function welchFFromSums(ns, sums, sqs) {
+    const k = ns.length, w = new Array(k), m = new Array(k);
+    let sumW = 0, sumWM = 0;
+    for (let i = 0; i < k; i++) {
+      m[i] = sums[i] / ns[i];
+      const v = (sqs[i] - sums[i] * m[i]) / (ns[i] - 1);
+      if (!(v > 0)) return Infinity;
+      w[i] = ns[i] / v; sumW += w[i]; sumWM += w[i] * m[i];
+    }
+    const xbar = sumWM / sumW;
+    let A = 0, lam = 0;
+    for (let i = 0; i < k; i++) { A += w[i] * (m[i] - xbar) ** 2; lam += (1 - w[i] / sumW) ** 2 / (ns[i] - 1); }
+    return (A / (k - 1)) / (1 + (2 * (k - 2) / (k * k - 1)) * lam);
+  }
+
+  // Two independent groups, Welch's t (first − second). opts.exactMax / resamples / seed
+  // replace the defaults (tests use them to force either path).
+  function permWelchT(raw1, raw2, alternative = 'two-sided', opts = {}) {
+    C.validateAlternative(alternative);
+    const a = clean(raw1), b = clean(raw2), n1 = a.length, n2 = b.length;
+    const base = { test: 'Permutation test (Welch’s t)', alternative, n1, n2 };
+    if (n1 < 2 || n2 < 2) return Object.assign(base, { error: 'needs at least two values in each group' });
+    const set = permSettings(opts);
+    return permCached(JSON.stringify(['t', alternative, set, a, b]), () => {
+      const all = a.concat(b), N = all.length, centre = mean(all), x = all.map((v) => v - centre);
+      let S = 0, Q = 0; for (const v of x) { S += v; Q += v * v; }
+      // Rearrange the smaller group's places; the other group is the rest.
+      const small = Math.min(n1, n2), firstSmall = n1 <= n2;
+      const stat = (s, q) => (firstSmall ? welchTFromSums(n1, s, q, n2, S - s, Q - q) : welchTFromSums(n1, S - s, Q - q, n2, s, q));
+      let s0 = 0, q0 = 0;
+      for (let i = firstSmall ? 0 : n1, end = firstSmall ? n1 : N; i < end; i++) { s0 += x[i]; q0 += x[i] * x[i]; }
+      const t = stat(s0, q0), extreme = permExtreme(t, alternative);
+      const total = permCount([n1, n2], set.exactMax);
+      let hits = 0, p;
+      if (total <= set.exactMax) {
+        (function pick(start, left, s, q) {
+          if (left === 0) { if (extreme(stat(s, q))) hits++; return; }
+          for (let i = start, end = N - left; i <= end; i++) pick(i + 1, left - 1, s + x[i], q + x[i] * x[i]);
+        })(0, small, 0, 0);
+        p = hits / total;
+      } else {
+        const rand = seededRandom(set.seed), pool = x.slice();
+        for (let r = 0; r < set.resamples; r++) {
+          let s = 0, q = 0;
+          for (let i = 0; i < small; i++) {
+            const j = i + Math.floor(rand() * (N - i)), v = pool[j];
+            pool[j] = pool[i]; pool[i] = v; s += v; q += v * v;
+          }
+          if (extreme(stat(s, q))) hits++;
+        }
+        p = (hits + 1) / (set.resamples + 1);
+      }
+      const m1 = mean(a), m2 = mean(b);
+      return Object.assign(base, { mean1: m1, mean2: m2, sd1: sd(a, m1), sd2: sd(b, m2), diff: m1 - m2, t, p, extreme: hits }, PERM_INFO(set, total));
+    });
+  }
+
+  // Matched pairs, by position; a pair missing either value is left out. The sign of each
+  // difference (first − second) is flipped in every possible way.
+  function permPaired(raw1, raw2, alternative = 'two-sided', opts = {}) {
+    C.validateAlternative(alternative);
+    const n0 = Math.min(raw1.length, raw2.length), d = [];
+    const present = (v) => v !== '' && v != null && !Number.isNaN(Number(v));
+    for (let i = 0; i < n0; i++) if (present(raw1[i]) && present(raw2[i])) d.push(Number(raw1[i]) - Number(raw2[i]));
+    const n = d.length, base = { test: 'Paired permutation test', alternative, n };
+    if (n < 2) return Object.assign(base, { error: 'needs at least two matched pairs' });
+    const set = permSettings(opts);
+    return permCached(JSON.stringify(['paired', alternative, set, d]), () => {
+      const obs = sum(d), extreme = permExtreme(obs, alternative);
+      const total = n <= 52 && 2 ** n <= set.exactMax ? 2 ** n : Infinity;
+      let hits = 0, p;
+      if (total <= set.exactMax) {
+        (function flip(i, s) {
+          if (i === n) { if (extreme(s)) hits++; return; }
+          flip(i + 1, s + d[i]); flip(i + 1, s - d[i]);
+        })(0, 0);
+        p = hits / total;
+      } else {
+        const rand = seededRandom(set.seed);
+        for (let r = 0; r < set.resamples; r++) {
+          let s = 0;
+          for (let i = 0; i < n; i++) s += rand() < 0.5 ? d[i] : -d[i];
+          if (extreme(s)) hits++;
+        }
+        p = (hits + 1) / (set.resamples + 1);
+      }
+      const md = obs / n, s = sd(d, md);
+      return Object.assign(base, { meanDiff: md, sdDiff: s, t: s > 0 ? md / (s / Math.sqrt(n)) : NaN, p, extreme: hits }, PERM_INFO(set, total));
+    });
+  }
+
+  // Three or more independent groups, Welch's F. groups: [{ name, values }].
+  function permWelchANOVA(groups, opts = {}) {
+    // An array has a values() method, so test for arrays rather than for .values.
+    const data = groups.map((g) => clean(Array.isArray(g) ? g : g.values));
+    const names = groups.map((g, i) => (g.name !== undefined ? g.name : 'Group ' + (i + 1)));
+    const k = data.length, ns = data.map((g) => g.length);
+    const base = { test: 'Permutation ANOVA (Welch’s F)', k, names, ns, _data: data };
+    if (k < 2) return Object.assign(base, { error: 'needs at least two groups' });
+    if (ns.some((n) => n < 2)) return Object.assign(base, { error: 'needs at least two values in every group' });
+    const means = data.map(mean), sds = data.map((g, i) => sd(g, means[i]));
+    if (sds.some((s) => !(s > 0))) return Object.assign(base, { means, sds, error: 'a group has no spread, so Welch’s F is undefined' });
+    const set = permSettings(opts);
+    const out = permCached(JSON.stringify(['F', set, data]), () => {
+      const all = [].concat(...data), N = all.length, centre = mean(all), x = all.map((v) => v - centre);
+      const sumsOf = (vals) => { const s = new Array(k).fill(0), q = new Array(k).fill(0); let at = 0; for (let g = 0; g < k; g++) for (let i = 0; i < ns[g]; i++, at++) { s[g] += vals[at]; q[g] += vals[at] * vals[at]; } return [s, q]; };
+      const [s0, q0] = sumsOf(x), F = welchFFromSums(ns, s0, q0), extreme = permExtreme(F, 'greater');
+      const total = permCount(ns, set.exactMax);
+      let hits = 0, p;
+      if (total <= set.exactMax) {
+        // Each value in turn goes to every group that still has room; sums are passed down by
+        // value so that float error cannot build up across rearrangements.
+        const caps = ns.slice();
+        (function place(i, s, q) {
+          if (i === N) { if (extreme(welchFFromSums(ns, s, q))) hits++; return; }
+          const v = x[i];
+          for (let g = 0; g < k; g++) {
+            if (!caps[g]) continue;
+            const s2 = s.slice(), q2 = q.slice(); s2[g] += v; q2[g] += v * v;
+            caps[g]--; place(i + 1, s2, q2); caps[g]++;
+          }
+        })(0, new Array(k).fill(0), new Array(k).fill(0));
+        p = hits / total;
+      } else {
+        const rand = seededRandom(set.seed), pool = x.slice();
+        for (let r = 0; r < set.resamples; r++) {
+          for (let i = N - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)), v = pool[i]; pool[i] = pool[j]; pool[j] = v; }
+          const [s, q] = sumsOf(pool);
+          if (extreme(welchFFromSums(ns, s, q))) hits++;
+        }
+        p = (hits + 1) / (set.resamples + 1);
+      }
+      const welch = oneWayANOVA(data.map((values) => ({ values }))).welch;
+      return Object.assign({ F, df1: welch.df1, df2: welch.df2, p, extreme: hits }, PERM_INFO(set, total));
+    });
+    return Object.assign(base, { means, sds }, out);
+  }
+
+  // Comparisons after the permutation ANOVA: a Welch permutation test of each pair on its own
+  // two groups, then one correction over the pairs that could be tested (adjustP). Family as
+  // in dunnPosthoc: chosen pairs, each group vs opts.control, or every pair.
+  function permPosthoc(groups, method = 'holm-sidak', opts = {}) {
+    const data = groups.map((g) => clean(Array.isArray(g) ? g : g.values));
+    const names = groups.map((g, i) => (g.name !== undefined ? g.name : 'Group ' + (i + 1)));
+    const pairs = (opts.pairs && opts.pairs.length) ? opts.pairs : comparisonFamily(data.length, null, opts);
+    const runs = pairs.map(([i, j]) => ({ i, j, r: permWelchT(data[i], data[j], 'two-sided', opts) }));
+    const tested = runs.filter((x) => !x.r.error);
+    // Unrecognized methods keep the Holm-Šídák default, as for Dunn's comparisons.
+    const adj = adjustP(tested.map((x) => x.r.p), method, 'holm-sidak');
+    return {
+      method, tested: tested.length, comparisons: runs.map((x) => {
+        const c = { a: names[x.i], b: names[x.j] };
+        if (x.r.error) return Object.assign(c, { error: x.r.error });
+        const at = tested.indexOf(x);
+        return Object.assign(c, { diff: x.r.diff, t: x.r.t, pRaw: x.r.p, p: adj[at], sig: adj[at] < 0.05, method: x.r.method, rearrangements: x.r.rearrangements });
+      }),
+    };
+  }
+
+  // Comparisons after Kruskal-Wallis or Friedman as R's pairwise.wilcox.test makes them (project
+  // version 24): each pair is a two-sided Mann-Whitney test of its own two groups (opts.paired:
+  // a Wilcoxon matched-pairs test of the two columns, matched by position), with the two-group
+  // tests' own exact/approximate rules, then one correction over the pairs that could be tested
+  // (adjustP). Unlike Dunn's test nothing is ranked across other groups, so adding or removing a
+  // group does not change another pair's raw P value. Family as in dunnPosthoc. A pair without a
+  // value in one group (or without a matched pair) is not tested and leaves the family; a pair
+  // whose values are all tied (or whose differences are all zero) has P = 1, as in the two-group
+  // tests and in R's exact wilcox.test.
+  function pairwiseRankPosthoc(groups, method = 'holm-sidak', opts = {}) {
+    const paired = !!opts.paired;
+    const data = groups.map((g) => (Array.isArray(g) ? g : g.values));
+    const names = groups.map((g, i) => (g.name !== undefined ? g.name : 'Group ' + (i + 1)));
+    const pairs = (opts.pairs && opts.pairs.length) ? opts.pairs : comparisonFamily(data.length, null, opts);
+    const runs = pairs.map(([i, j]) => {
+      const x = { i, j };
+      if (paired) {
+        const r = wilcoxonSignedRank(data[i], data[j]);
+        const n = Math.min(data[i].length, data[j].length);
+        x.pairs = 0; for (let k = 0; k < n; k++) if ([data[i][k], data[j][k]].every((v) => v !== '' && v != null && !Number.isNaN(Number(v)))) x.pairs++;
+        if (x.pairs < 1) x.error = 'needs at least one matched pair';
+        else if (!Number.isFinite(r.p)) x.error = 'the test is undefined for these values';
+        else Object.assign(x, { stat: r.W, nonzero: r.n, pRaw: r.p, how: r.method });
+        return x;
+      }
+      const a = clean(data[i]), b = clean(data[j]);
+      Object.assign(x, { n1: a.length, n2: b.length });
+      if (!a.length || !b.length) { x.error = 'needs at least one value in each group'; return x; }
+      const r = mannWhitney(a, b);
+      if (!Number.isFinite(r.p)) x.error = 'the test is undefined for these values';
+      else Object.assign(x, { stat: r.U, pRaw: r.p, how: r.method, hasTies: r.hasTies });
+      return x;
+    });
+    const tested = runs.filter((x) => !x.error);
+    // Unrecognized methods keep the Holm-Šídák default, as for Dunn's comparisons.
+    const adj = adjustP(tested.map((x) => x.pRaw), method, 'holm-sidak');
+    tested.forEach((x, k) => { x.p = adj[k]; x.sig = adj[k] < 0.05; });
+    return {
+      method, test: paired ? 'wilcoxon' : 'mannwhitney', tested: tested.length,
+      comparisons: runs.map((x) => { const c = Object.assign({ a: names[x.i], b: names[x.j] }, x); delete c.i; delete c.j; return c; }),
     };
   }
 
@@ -1397,7 +1943,38 @@ const StatTests = (function (C) {
   // A model without an interaction term has no simple effects: only the two main-effect
   // directions exist, computed from the model's estimated marginal means. The other
   // directions are answered with the matching main effect.
+  // Both directions of one kind in one analysis: 'simpleBoth' (every colsWithinRow then every
+  // rowsWithinCol comparison) or 'meansBoth' (colMeans then rowMeans). Each comparison is
+  // exactly the one its single direction gives and carries that direction; only the family
+  // differs. opts.families 'all' (the default here) is one family for every comparison;
+  // 'each' is one per row and per column group (simple effects) or one per factor (main
+  // effects). Tukey always takes 'each'. Dunnett needs one control level, so it is computed
+  // with Šídák and the result says so (dunnettReplaced). Without an interaction term
+  // 'simpleBoth' is answered with 'meansBoth', as a single simple effect is with its main effect.
   function twoWayPosthoc(model, method = 'sidak', direction = 'colsWithinRow', opts = {}) {
+    if (direction === 'simpleBoth' || direction === 'meansBoth') {
+      const requestedBoth = direction;
+      if (!model.interaction) direction = 'meansBoth';
+      const dunnettReplaced = method === 'dunnett', m = dunnettReplaced ? 'sidak' : method;
+      const families = m === 'tukey' ? 'each' : opts.families === 'each' ? 'each' : 'all';
+      const dirs = direction === 'simpleBoth' ? ['colsWithinRow', 'rowsWithinCol'] : ['colMeans', 'rowMeans'];
+      const parts = dirs.map((d) => twoWayPosthoc(model, m, d, { families: 'each' }));
+      const comps = [];
+      parts.forEach((ph, k) => ph.comparisons.forEach((c) => { c.direction = dirs[k]; comps.push(c); }));
+      let familyCount = parts.reduce((s, ph) => s + ph.familyCount, 0);
+      if (families === 'all' && comps.length) {
+        const adj = adjustP(comps.map((c) => c.pRaw), m, 'sidak');
+        comps.forEach((c, idx) => { c.p = adj[idx]; c.sig = c.p < 0.05; });
+        // The intervals widen with the family: Šídák or Bonferroni over every comparison.
+        setIntervals(comps, tCritFor(ADJUSTMENTS.includes(m) ? m : 'sidak', comps.length, model.residual.df));
+        familyCount = 1;
+      }
+      return {
+        method: m, requestedMethod: method, dunnettReplaced, direction, requestedDirection: requestedBoth, control: null,
+        comparisons: comps, dfError: model.residual.df, families, familyCount, approximate: false,
+        parts: dirs.map((d, k) => ({ direction: d, count: parts[k].comparisons.length })),
+      };
+    }
     const { cellMeans, cellN, colNames, rowNames, residual, a, b } = model;
     const msE = residual.ms, dfE = residual.df;
     const comps = [];
@@ -1498,6 +2075,7 @@ const StatTests = (function (C) {
     const blocks = new Map();
     comps.forEach((c) => { const key = perBlock ? c.within : ''; if (!blocks.has(key)) blocks.set(key, []); blocks.get(key).push(c); });
     let approximate = false;
+    const blockLambdas = new Map();
     comps.forEach((c) => { c.pRaw = C.studentTtwoTailP(c.t, dfE); });
     if (method === 'tukey') comps.forEach((c) => { c.q = Math.abs(c.diff) / (c.se / Math.SQRT2); c.p = C.tukeyP(c.q, c.groups, dfE); c.sig = c.p < 0.05; });
     else if (method === 'dunnett') {
@@ -1510,6 +2088,7 @@ const StatTests = (function (C) {
           const fit = oneFactorLambdas(block.map((x, i) => block.map((y, j) => (i === j ? 1 : familyCov(x, y) / (sds[i] * sds[j])))));
           lambdas = fit.lambdas; if (!fit.exact) approximate = true;
         } else lambdas = block.map((c) => Math.sqrt(c.vb / (c.va + c.vb)));
+        blockLambdas.set(block, lambdas);
         block.forEach((c) => { c.p = dunnettP(Math.abs(c.t), block.length, dfE, lambdas); c.sig = c.p < 0.05; });
       });
     } else {
@@ -1519,10 +2098,69 @@ const StatTests = (function (C) {
         block.forEach((c, idx) => { c.p = adj[idx]; c.sig = c.p < 0.05; });
       });
     }
+    // 95% simultaneous intervals over the same families as the P values: Tukey and Dunnett solve
+    // their own distribution (once per family shape), Šídák, Bonferroni and Fisher's LSD adjust a
+    // t quantile. Holm, Holm-Šídák and the FDR methods define no interval, so none is given.
+    const crits = new Map();
+    const once = (key, fn) => { if (!crits.has(key)) crits.set(key, fn()); return crits.get(key); };
+    blocks.forEach((block) => {
+      const n = block.length, lambdas = blockLambdas.get(block);
+      setIntervals(block, method === 'tukey' ? once('q' + block[0].groups, () => tukeyQCrit(block[0].groups, dfE) / Math.SQRT2)
+        : method === 'dunnett' ? once('d' + n + ':' + lambdas.join(), () => dunnettCrit(n, dfE, lambdas))
+          : tCritFor(ADJUSTMENTS.includes(method) ? method : 'sidak', n, dfE));
+    });
     comps.forEach((c) => { delete c.va; delete c.vb; delete c.vab; delete c.lj; delete c.lk; });
     return {
       method, direction, requestedDirection: requested, control, comparisons: comps, dfError: dfE,
       families: within ? (perBlock ? 'each' : 'all') : null, familyCount: blocks.size, approximate,
+    };
+  }
+
+  // Difference in change (interaction contrast) of an ordinary two-way ANOVA with the
+  // interaction fitted, at least two values in every cell and a factor with exactly two
+  // levels; null otherwise. The two-level factor is the change factor (the row factor when
+  // both have two levels), levels L1, L2 in table order; the other is the group factor. One
+  // line per pair (A, B) of group levels, in table order:
+  //   estimate = (mean[B, L2] − mean[B, L1]) − (mean[A, L2] − mean[A, L1])
+  //   pooled:  SE = √(MS_residual · Σ 1/n over the four cells), t on the residual df
+  //   welch:   SE = √(Σ s²/n), Welch–Satterthwaite df = SE⁴ / Σ((s²/n)² / (n − 1));
+  //            null when a cell has fewer than two values or all four variances are zero.
+  // For a 2×2 the pooled t² equals the interaction F. Checked against
+  // emmeans::contrast(interaction = "pairwise") (pooled) and the published formula (Welch).
+  function interactionContrasts(model) {
+    if (!model || model.error || !model.interaction) return null;
+    const { a, b, cellMeans, cellN, cellSD, residual } = model;
+    for (let i = 0; i < a; i++) for (let j = 0; j < b; j++) if (!(cellN[i][j] >= 2)) return null;
+    const changeIsRow = a === 2;
+    if (!changeIsRow && b !== 2) return null;
+    const groups = changeIsRow ? model.colNames : model.rowNames;
+    const levels = changeIsRow ? model.rowNames : model.colNames;
+    const at = (g, l) => (changeIsRow ? [l, g] : [g, l]);
+    const msE = residual.ms, dfE = residual.df;
+    const interval = (est, se, df) => {
+      const t = est / se, q = C.studentTinv(0.975, df);
+      return { se, df, t, p: C.studentTtwoTailP(t, df), lo: est - q * se, hi: est + q * se };
+    };
+    const lines = [];
+    for (let x = 0; x < groups.length; x++) for (let y = x + 1; y < groups.length; y++) {
+      const four = [at(y, 1), at(y, 0), at(x, 1), at(x, 0)]; // B L2, B L1, A L2, A L1
+      const m = four.map(([i, j]) => cellMeans[i][j]), n = four.map(([i, j]) => cellN[i][j]);
+      const estimate = (m[0] - m[1]) - (m[2] - m[3]);
+      const seP = Math.sqrt(msE * n.reduce((s, k) => s + 1 / k, 0));
+      const pooled = seP > 0 && isFinite(estimate) && dfE > 0 ? interval(estimate, seP, dfE) : null;
+      const w = four.map(([i, j]) => cellSD[i][j] * cellSD[i][j] / cellN[i][j]);
+      const seW2 = w.reduce((s, v) => s + v, 0);
+      let welch = null;
+      if (n.every((k) => k >= 2) && w.every(Number.isFinite) && seW2 > 0) {
+        const dfW = seW2 * seW2 / w.reduce((s, v, k) => s + v * v / (n[k] - 1), 0);
+        welch = interval(estimate, Math.sqrt(seW2), dfW);
+      }
+      lines.push({ a: groups[x], b: groups[y], ai: x, bi: y, estimate, pooled, welch });
+    }
+    return {
+      changeIsRow, changeFactor: changeIsRow ? model.factorRow : model.factorCol,
+      groupFactor: changeIsRow ? model.factorCol : model.factorRow,
+      levels: [levels[0], levels[1]], twoByTwo: a === 2 && b === 2, lines,
     };
   }
 
@@ -1549,15 +2187,17 @@ const StatTests = (function (C) {
 
   return {
     clean, mean, sd, sem, variance, quantile, describe, rankData, centralMoments,
-    oneSampleT, unpairedT, pairedT,
+    oneSampleT, unpairedT, pairedT, multipleTests,
     oneWayANOVA, brownForsythe, bartlett, linearTrend, posthoc, holmSidak, adjustP, dunnettP, smmP, signedRankExactTails, rankSumExactTails, spearmanExactTails, kruskalExactP, friedmanExactP,
     rmANOVA, rmPosthoc, friedman, friedmanDunn,
     mannWhitney, mannWhitneyCounts, wilcoxonSignedRank,
+    lognormalT, lognormalANOVA, lognormalRatios, hodgesLehmann, hodgesLehmannRatio, nonPositive,
     kruskalWallis, dunnPosthoc,
+    permWelchT, permPaired, permWelchANOVA, permPosthoc, PERM_EXACT_MAX, PERM_RESAMPLES, pairwiseRankPosthoc,
     pearson, spearman, linearRegression,
-    twoWayANOVA, twoWayPosthoc, scheirerRayHare,
+    twoWayANOVA, twoWayPosthoc, interactionContrasts, scheirerRayHare,
     // Shared with stats-mixed.js, which builds its comparison families the same way.
-    _internal: { finishComparisons, comparisonFamily, labelComparisons, oneFactorLambdas, ADJUSTMENTS },
+    _internal: { finishComparisons, comparisonFamily, labelComparisons, oneFactorLambdas, ADJUSTMENTS, permCache, critTable, tukeyQCrit, criticalValue, CRIT_DIRECT },
   };
 })(typeof StatCore !== 'undefined' ? StatCore : require('./stats-core.js'));
 

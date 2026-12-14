@@ -131,6 +131,35 @@ const Symbols = (function () {
   }
   function replaceRange(field, start, end, text) { field.setSelectionRange(start, end); insertText(field, text); }
 
+  // Superscript / subscript text: x² and x₂ buttons for a field whose text may hold
+  // ^{…} / _{…} runs (axis labels, figure text). A button wraps the selected words, or
+  // puts an empty pair at the caret with the caret inside it, like typing (undoable).
+  function wrapScript(target, kind) {
+    const len = target.value.length, s = target.selectionStart == null ? len : target.selectionStart, e = target.selectionEnd == null ? s : target.selectionEnd;
+    const open = kind === 'sup' ? '^{' : '_{', words = target.value.slice(s, e);
+    replaceRange(target, s, e, open + words + '}');
+    const caret = words ? s + open.length + words.length + 1 : s + open.length;
+    target.setSelectionRange(caret, caret);
+  }
+  function scriptButtons(target) {
+    const box = make('span', 'script-btns');
+    [['sup', 'x²', 'Superscript', 'Superscript: raise the selected text (shown in the box as ^{…})'],
+      ['sub', 'x₂', 'Subscript', 'Subscript: lower the selected text (shown in the box as _{…})']].forEach(([kind, label, name, tip]) => {
+      const b = keepFocus(make('button', 'script-btn', label));
+      b.type = 'button'; b.title = tip; b.dataset.script = kind;
+      b.setAttribute('aria-label', name);
+      b.addEventListener('click', () => wrapScript(target, kind));
+      box.append(b);
+    });
+    return box;
+  }
+  // A text field with the x² / x₂ buttons beside it.
+  function withScriptButtons(target) {
+    const row = make('div', 'script-field');
+    row.append(target, scriptButtons(target));
+    return row;
+  }
+
   const RECENT_KEY = 'statlab_recent_symbols';
   let recent = [];
   try { const r = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); if (Array.isArray(r)) recent = r.filter((x) => typeof x === 'string').slice(0, 12); } catch (e) { recent = []; }
@@ -149,6 +178,13 @@ const Symbols = (function () {
   // Nothing in the palette may take focus from the field it serves (a grid cell
   // editor commits on blur).
   function keepFocus(node) { node.addEventListener('mousedown', (e) => e.preventDefault()); return node; }
+
+  // Where the Ω button and the palette live. A field inside an open popover menu is drawn
+  // in the browser's top layer, above everything on the page, so both are placed inside
+  // that menu: they are then drawn above it, and a click on them is not a click outside
+  // the menu (which would close it). Everywhere else they sit on the page itself.
+  function hostOf(target) { return (target && target.closest && target.closest(':popover-open')) || document.body; }
+  function attach(node, target) { const host = hostOf(target); if (node.parentNode !== host) host.append(node); return node; }
 
   function ensureTrigger() {
     if (trigger) return trigger;
@@ -226,6 +262,8 @@ const Symbols = (function () {
   function place() {
     raf = 0;
     if (!field || !field.isConnected) { hideAll(); return; }
+    if (trigger) attach(trigger, field);
+    if (panel && !panel.hidden) attach(panel, field);
     const r = field.getBoundingClientRect();
     if (trigger && !trigger.hidden) {
       if (!rectOk(r)) trigger.style.visibility = 'hidden';
@@ -255,7 +293,7 @@ const Symbols = (function () {
     field = target;
     if (document.activeElement !== field) field.focus();
     hi = opts.keyboard ? 0 : -1;
-    ensurePanel().hidden = false;
+    attach(ensurePanel(), field).hidden = false;
     render(); place();
     return true;
   }
@@ -306,7 +344,7 @@ const Symbols = (function () {
     if (!isTextField(t)) { hideAll(); return; }
     if (t !== field) close();
     field = t;
-    ensureTrigger().hidden = t.dataset.symbols === 'quiet';
+    attach(ensureTrigger(), t).hidden = t.dataset.symbols === 'quiet';
     schedule();
   });
   document.addEventListener('focusout', (e) => {
@@ -318,7 +356,7 @@ const Symbols = (function () {
   window.addEventListener('resize', () => { if (field) schedule(); });
   document.addEventListener('input', (e) => { if (e.target === field) schedule(); }, true);
 
-  return { GROUPS, SHORTCUTS, lookup, shortcutBefore, isTextField, insertText, open, close, isOpen, field: () => field };
+  return { GROUPS, SHORTCUTS, lookup, shortcutBefore, isTextField, insertText, wrapScript, scriptButtons, withScriptButtons, open, close, isOpen, field: () => field };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Symbols;

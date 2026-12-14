@@ -1,6 +1,7 @@
 // Launch the real desktop shell twice: renderer reload alone cannot catch a lost
 // main-process save destination. All projects/profiles live in an isolated temp dir.
 // Run with: node tests/project-session.check.js
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -58,6 +59,13 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
   const ok = (name, value) => { assert.ok(value, name); console.log('PASS', name); };
   const record = () => JSON.parse(fs.readFileSync(recovery, 'utf8'));
   const filename = () => run(`document.querySelector('#project-file').textContent`);
+  // The Save icon's state (js/app.js renderSaveState): 'saved', 'unsaved', 'none' or 'missing'.
+  const saveIcon = () => run(`((b) => !b ? 'missing' : b.classList.contains('has-unsaved') ? 'unsaved' : b.classList.contains('is-saved') ? 'saved' : 'none')(document.querySelector('#btn-save'))`);
+  async function saveIconIs(expected) { // → true once the icon shows `expected`; never throws, so the named check fails
+    const deadline = Date.now() + 3000;
+    while (await saveIcon() !== expected) { if (Date.now() > deadline) return false; await new Promise((resolve) => setTimeout(resolve, 25)); }
+    return true;
+  }
   async function waitFor(condition, name) {
     const deadline = Date.now() + 5000;
     while (!(await condition())) {
@@ -165,14 +173,17 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
     ok('failed Save As reports the failure and preserves the original association', errors.pop()?.startsWith('Save failed:') && record().filePath === original);
     saveDestination = null;
     await notes('Work retained after an injected write failure');
-    const write = fs.writeFileSync;
-    fs.writeFileSync = (file, ...args) => {
-      if (file === original) throw new Error('Injected project write failure');
-      return write(file, ...args);
+    // Saves write a temporary file and rename it over the project (electron/project-file.js),
+    // so the failure is injected at that final step.
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (to === original) throw new Error('Injected project write failure');
+      return rename(from, to);
     };
     try { await run('window.desktop.saveProject()'); }
-    finally { fs.writeFileSync = write; }
+    finally { fs.renameSync = rename; }
     ok('failed ordinary Save retains edits and does not claim success', errors.pop()?.includes('Injected project write failure') && (await state()).tables[0].notes === 'Work retained after an injected write failure' && fs.readFileSync(original, 'utf8') === before);
+    ok('failed Save leaves no temporary file beside the project', !fs.readdirSync(temp).some((name) => name.endsWith('.tmp')));
     await run('window.desktop.saveProject()');
     const oldToken = await run('window.StatLabApp.projectSessionToken');
     const oldJSON = await run('window.StatLab.getStateJSON()');
@@ -194,6 +205,7 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
     try {
       await browser.loadFile(path.join(__dirname, '..', 'index.html'));
       ok('browser-only rendering does not depend on the desktop bridge', await run(`!window.desktop`));
+      ok('browser build: an empty project shows the saved Save icon', await saveIconIs('saved'));
       const dropped = JSON.parse(fs.readFileSync(copy, 'utf8'));
       dropped.tables[0].notes = 'Browser dropped work';
       // Model browser-granted handles without opening real browser file pickers.
@@ -217,12 +229,19 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
       await drop(JSON.stringify(dropped));
       await waitFor(async () => (await state()).tables[0]?.notes === 'Browser dropped work', 'browser JSON drop');
       ok('browser JSON drop clears an earlier writable handle', await run(`window.StatLabApp.projectFileHandle === null`));
+      ok('browser build: a dropped project file opens with the saved Save icon', await saveIconIs('saved'));
+      await notes('Browser edit before Save');
+      ok('browser build: an edit shows the unsaved Save icon after the autosave', await saveIconIs('unsaved'));
+      await notes('Browser dropped work');
+      ok('browser build: typing the old text back shows the saved Save icon', await saveIconIs('saved'));
       await run(`document.querySelector('#btn-save').click()`);
       await waitFor(async () => run('!!window.writtenProject'), 'browser Save As');
       ok('browser Save after replacement chooses a new handle instead of writing the old one', await run(`window.pickerCalls === 1 && window.previousWrites === 0 && JSON.parse(window.writtenProject).tables[0].notes === 'Browser dropped work'`));
+      ok('browser build: Save shows the saved Save icon', await saveIconIs('saved'));
       await waitFor(async () => run(`localStorage.getItem('statlab_state') && JSON.parse(localStorage.getItem('statlab_state')).tables[0].notes === 'Browser dropped work'`), 'browser autosave');
       await browser.loadFile(path.join(__dirname, '..', 'index.html'));
       await restore();
+      ok('browser build: a restored session, not yet saved to a file, shows the unsaved Save icon', await saveIconIs('unsaved'));
       await run(picker);
       await run(`document.querySelector('#btn-save').click()`);
       await waitFor(async () => run('!!window.writtenProject'), 'browser restored Save As');
@@ -243,6 +262,7 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
     } else if (phase === 'restore') {
       await waitFor(async () => run(`!document.querySelector('#modal-restore').hidden`), 'Restore prompt');
       ok('startup does not bind the saved destination before Restore', await filename() === 'Unsaved project');
+      ok('before Restore the empty workspace shows the saved Save icon', await saveIconIs('saved'));
       ok('an unrecognized recovery ID cannot bind a file', !(await run(`window.desktop.restoreSession('not-the-offered-record')`)).restored);
       const before = fs.readFileSync(original, 'utf8');
       if (process.env.STATLAB_SESSION_SCREENSHOTS) {
@@ -253,6 +273,14 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
       ok('recovery summary names the file without overflowing the dialog', await run(`(() => { const summary = document.querySelector('#restore-summary'); return summary.textContent.includes('original.statlab.json') && summary.scrollWidth <= summary.clientWidth && document.querySelector('#restore-yes').checkVisibility(); })()`));
       await restore();
       await waitFor(async () => (await state()).tables[0]?.notes === 'Recovered edit before restart', 'restored data');
+      ok('a recovered session with unsaved work shows the unsaved Save icon after a restart', await saveIconIs('unsaved'));
+      const helpMenu = Menu.getApplicationMenu().items.find((item) => item.label === 'Help').submenu;
+      const helpAction = helpMenu.items.find((item) => item.label === 'MinaStat Help');
+      ok('native Help menu contains MinaStat Help', !!helpAction);
+      await helpAction.click();
+      await waitFor(async () => run(`!document.querySelector('#modal-help-docs').hidden`), 'native help opens');
+      ok('native Help menu opens the offline guide', await run(`document.querySelector('#help-analysis').textContent.includes('Analyses and graphs')`));
+      await run(`document.querySelector('#modal-help-docs [data-close]').click()`);
       ok('a full app restart preserves the exact typed replacement', (await state()).tables[0].rows[0][0] === '1234');
       ok('Restore itself does not overwrite the project file', fs.readFileSync(original, 'utf8') === before);
       await notes('Recovered edit, then saved after restart');
@@ -262,6 +290,7 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
       await waitFor(() => JSON.parse(fs.readFileSync(original, 'utf8')).tables[0].rows[0][0] === '-12.34', 'native menu saves the visible replacement');
       await waitForAutosave();
       ok('Save after a full restart does not ask for a new destination', saveDialogs === 0);
+      ok('Save after a full restart shows the saved Save icon', await saveIconIs('saved'));
       ok('Save after Restore updates the original JSON file', JSON.parse(fs.readFileSync(original, 'utf8')).tables[0].notes === 'Recovered edit, then saved after restart');
       ok('native Save commits the visible replacement draft into the original file', JSON.parse(fs.readFileSync(original, 'utf8')).tables[0].rows[0][0] === '-12.34' && (await state()).tables[0].rows[0][0] === '-12.34' && await run(`!document.querySelector('input.celledit')`));
       ok('Restore reinstates the project filename and title', await run(`document.querySelector('#project-file').textContent === 'original.statlab.json'`) && win.getTitle().includes('original.statlab.json'));
@@ -288,11 +317,17 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
       await restore();
       await waitForAutosave();
       const before = fs.readFileSync(recovery, 'utf8');
-      const rename = fs.renameSync;
-      let failures = 0;
+      const rename = fs.renameSync, logError = console.error;
+      let failures = 0, expectedLogs = 0;
       fs.renameSync = (source, destination) => {
         if (destination === recovery) { failures++; throw new Error('Injected recovery EACCES'); }
         return rename(source, destination);
+      };
+      // Electron logs every rejected IPC handler with a stack trace. This failure is the
+      // one under test, so count it instead of printing something that looks like a crash.
+      console.error = (...args) => {
+        if (String(args[0]).startsWith("Error occurred in handler for 'session:checkpoint'") && args.some((a) => a && a.message === 'Injected recovery EACCES')) { expectedLogs++; return; }
+        logError(...args);
       };
       try {
         await notes('LATEST work despite failed native checkpoints');
@@ -300,8 +335,10 @@ if (!process.env.STATLAB_SESSION_TEST_PHASE) {
         await run('window.desktop.saveProject()');
         ok('explicit Save can succeed even while native recovery writes fail', JSON.parse(fs.readFileSync(copy, 'utf8')).tables[0].notes === 'LATEST work despite failed native checkpoints' && fs.readFileSync(recovery, 'utf8') === before);
         ok('native recovery failure is reported separately from a successful project save', errors.pop()?.includes('Recovery autosave failed:'));
+        ok('a successful Save shows the saved Save icon even while recovery writes fail', await saveIconIs('saved'));
+        ok('the injected recovery write failure reached the native handler', expectedLogs > 0);
         win.webContents.session.flushStorageData();
-      } finally { fs.renameSync = rename; }
+      } finally { fs.renameSync = rename; console.error = logError; }
     } else if (phase === 'checkpoint-failure-restore') {
       await restore();
       ok('newer local recovery wins over an older native checkpoint after restart', (await state()).tables[0].notes === 'LATEST work despite failed native checkpoints');

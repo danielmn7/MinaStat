@@ -1,4 +1,5 @@
 // Native grid replacement tests. Run: npm exec --offline -- electron tests/sheet-edit.check.js
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -107,6 +108,227 @@ async function copyPasteFixture(destType) {
   return JSON.parse(JSON.stringify(dest.rows));
 }
 const destRows = async () => (await state()).tables.find((t) => t.id === 'copy-dest').rows;
+
+// ---- ＋ Column/Group/Replicate/Row keep the place; the cell right-click menu ----
+// These checks report every failure by name and fail together at the end of the block,
+// so one run on old bytes lists each of them.
+const softFails = [];
+function soft(name, condition) {
+  if (condition) { console.log('PASS', name); pass++; } else { console.log('FAIL', name); softFails.push(name); }
+}
+async function loadTable(table) {
+  const json = JSON.stringify({ tables: [table], results: [], graphs: [], counter: 1, active: { view: 'data', id: table.id } });
+  assert.strictEqual(await run(`window.StatLab.loadStateJSON(${JSON.stringify(json)})`), true);
+}
+function wideTable(type) {
+  const t = new D.DataTable(type);
+  t.id = 'sheet-place';
+  if (type === 'grouped') { t.groupNames = Array.from({ length: 10 }, (_, i) => 'G' + (i + 1)); t.nsub = 3; t.rowTitles = Array.from({ length: 40 }, (_, i) => 'Row ' + (i + 1)); }
+  else t.setColumns(Array.from({ length: 30 }, (_, i) => 'C' + (i + 1)));
+  t.rows = Array.from({ length: 40 }, (_, r) => Array.from({ length: t.width() }, (_, c) => String(r * 100 + c)));
+  return t;
+}
+const setScroll = (left, top) => run(`(() => { const w = document.querySelector('.sheet-wrap'); w.scrollLeft = ${left}; w.scrollTop = ${top}; return [w.scrollLeft, w.scrollTop]; })()`);
+// Where the wrap is scrolled and whether a cell lies inside its visible part, clear of the
+// sticky row numbers and header.
+const place = (r, c) => run(`(() => {
+  const w = document.querySelector('.sheet-wrap'), td = document.querySelector(${JSON.stringify(cell(r, c))});
+  const b = w.getBoundingClientRect(), t = td && td.getBoundingClientRect();
+  const rh = w.querySelector('tbody td.rowhead').getBoundingClientRect().width, hh = w.querySelector('thead').getBoundingClientRect().height;
+  return { left: w.scrollLeft, top: w.scrollTop, page: document.querySelector('#content').scrollTop, doc: document.scrollingElement.scrollTop,
+    inX: !!t && t.left >= b.left + w.clientLeft + rh - 1 && t.right <= b.left + w.clientLeft + w.clientWidth + 1,
+    inY: !!t && t.top >= b.top + w.clientTop + hh - 1 && t.bottom <= b.top + w.clientTop + w.clientHeight + 1,
+    focused: document.activeElement === w, wide: w.scrollWidth > w.clientWidth + 50, tall: w.scrollHeight > w.clientHeight + 50 };
+})()`);
+async function mouseAt(point, button = 'left', modifiers = 0) {
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, button, clickCount: 1, modifiers, ...point });
+  }
+}
+// A tools-row button's centre, scrolled into view first so the click itself moves nothing.
+const toolPoint = (label) => run(`(() => {
+  const b = Array.from(document.querySelectorAll('.grid-tools button')).find((x) => x.textContent === ${JSON.stringify(label)});
+  b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+})()`);
+// A cell's centre, scrolled into view first (as the suite's click() does).
+const cellPoint = (selector) => run(`(() => {
+  const t = document.querySelector(${JSON.stringify(selector)}); t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const r = t.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+})()`);
+const rightClick = async (selector) => mouseAt(await cellPoint(selector), 'right');
+const menuLabels = () => run(`Array.from(document.querySelectorAll('#ctx-menu > *'), (n) => n.classList.contains('ctx-sep') ? '—' : n.textContent)`);
+// Real click on a menu item; false when the menu or the item is missing.
+async function menuClick(label) {
+  const at = await run(`(() => {
+    const it = Array.from(document.querySelectorAll('#ctx-menu .ctx-item')).find((n) => n.textContent === ${JSON.stringify(label)});
+    if (!it) return null; const r = it.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  })()`);
+  if (!at) return false;
+  await mouseAt(at);
+  return true;
+}
+const closeMenu = () => run(`void document.querySelector('#ctx-menu')?.remove()`);
+async function waitFor(expr, ms = 2000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (await run(expr)) return true; await new Promise((r) => setTimeout(r, 25)); }
+  return false;
+}
+const rows = async () => (await state()).tables[0].rows;
+const toastIs = (text) => waitFor(`(() => { const t = document.querySelector('#toast'); return !t.hidden && t.textContent === ${JSON.stringify(text)}; })()`);
+const clearToast = () => run(`void (document.querySelector('#toast').textContent = '')`);
+const sheetFocused = () => waitFor(`document.activeElement === document.querySelector('.sheet-wrap')`);
+// The page's clipboard is replaced by a stub, so these checks never touch the OS clipboard.
+const stubClipboard = (mode, text = '') => run(`(() => {
+  window.__clip = ${JSON.stringify(text)};
+  const no = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
+  const stub = ${JSON.stringify(mode)} === 'reject'
+    ? { writeText: no, readText: no }
+    : { writeText: (t) => { window.__clip = t; return Promise.resolve(); }, readText: () => Promise.resolve(window.__clip) };
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: stub });
+  return true;
+})()`);
+const clip = () => run('window.__clip');
+
+async function sheetPlaceChecks(errors) {
+  // ＋ Column on a 30-column table scrolled part-way down and to the start.
+  await loadTable(wideTable('column'));
+  await setScroll(0, 200);
+  let at = await toolPoint('＋ Column');
+  let before = await place(0, 0);
+  await mouseAt(at);
+  let after = await place(0, 30);
+  soft('＋ Column: the sheet scrolls sideways and the new last column is fully in view', before.wide && after.inX);
+  soft('＋ Column: the vertical scroll position is kept', before.top === 200 && Math.abs(after.top - before.top) <= 1);
+  soft('＋ Column: the new column\'s first cell is active and the sheet has the keyboard', await active(0, 30) && after.focused);
+  await typeText('42');
+  await key('Enter', 13);
+  soft('＋ Column: typing goes into the new column\'s first cell', (await rows())[0][30] === '42');
+
+  // ＋ Group and ＋ Replicate on a grouped table.
+  for (const [label, lastCol] of [['＋ Group', 32], ['＋ Replicate', 39]]) {
+    await loadTable(wideTable('grouped'));
+    await setScroll(0, 200);
+    at = await toolPoint(label);
+    before = await place(0, 0);
+    await mouseAt(at);
+    after = await place(0, lastCol);
+    soft(label + ': the last added column is fully in view and the vertical position is kept',
+      before.wide && after.inX && before.top === 200 && Math.abs(after.top - before.top) <= 1);
+    soft(label + ': the last added column\'s first cell is active with the keyboard in the sheet', await active(0, lastCol) && after.focused);
+  }
+
+  // ＋ Row keeps the sideways position and shows the new last row under the active column.
+  await loadTable(wideTable('column'));
+  await click(cell(5, 8));
+  await setScroll(400, 100);
+  at = await toolPoint('＋ Row');
+  before = await place(0, 0);
+  await mouseAt(at);
+  after = await place(40, 8);
+  soft('＋ Row: the horizontal scroll position is kept and the new last row is in view',
+    before.tall && before.left === 400 && Math.abs(after.left - before.left) <= 1 && after.inY);
+  soft('＋ Row: the new row\'s cell under the previously active column is active', await active(40, 8) && after.focused);
+
+  // A table narrower than the sheet: nothing scrolls and nothing fails.
+  await fixture();
+  const errs = errors.length;
+  at = await toolPoint('＋ Column');
+  before = await place(0, 0);
+  await mouseAt(at);
+  const cols = (await state()).tables[0].columns.length;
+  after = await place(0, cols - 1);
+  soft('narrow table: ＋ Column raises no error, nothing scrolls and the new column\'s first cell is active',
+    !before.wide && errors.length === errs && after.left === 0 && after.top === 0 && after.page === before.page && after.doc === before.doc
+      && await active(0, cols - 1));
+
+  // The cell menu: items, in order; none of it for column names.
+  await run(`window.__ctxPrevented = null; if (!window.__ctxProbe) { window.__ctxProbe = true; window.addEventListener('contextmenu', (e) => { window.__ctxPrevented = e.defaultPrevented; }); }`);
+  const full = ['Cut', 'Copy', 'Paste', 'Paste transposed', '—', '⇄ Transpose table'];
+  const small = new D.DataTable('column');
+  small.id = 'sheet-place';
+  small.setColumns(['A', 'B', 'C']);
+  small.rows = [['1', '2', '3'], ['4', '5', '6'], ['', '', ''], ['', '', ''], ['', '', ''], ['', '', '']];
+  await loadTable(small);
+  await rightClick(cell(0, 1));
+  soft('right-click on a data cell lists Cut, Copy, Paste, Paste transposed, a separator and ⇄ Transpose table, and prevents the browser menu',
+    JSON.stringify(await menuLabels()) === JSON.stringify(full) && await run('window.__ctxPrevented') === true);
+  await closeMenu();
+  await rightClick(cell(0, -1));
+  soft('right-click on a Sample ID cell lists the same items', JSON.stringify(await menuLabels()) === JSON.stringify(full));
+  await closeMenu();
+  const firstName = await run(`Array.from(document.querySelectorAll('thead tr:first-child th')).findIndex((th) => th.querySelector('input.colname')) + 1`);
+  await rightClick(`thead tr:first-child th:nth-child(${firstName}) input.colname`);
+  const nameMenu = await menuLabels();
+  soft('right-click on a column name still opens its own menu', nameMenu[0] === '✎ Rename' && !nameMenu.includes('Copy'));
+  await closeMenu();
+  await fixture('survival');
+  await rightClick(cell(0, 0));
+  soft('survival tables: the cell menu ends at Paste transposed', JSON.stringify(await menuLabels()) === JSON.stringify(full.slice(0, 4)));
+  await closeMenu();
+
+  // Right-click outside a 2×2 selection moves it; inside keeps it.
+  await loadTable(small);
+  await click(cell(0, 0));
+  await click(cell(1, 1), 1, 8); // CDP modifier bit 8 = Shift.
+  await rightClick(cell(0, 0));
+  soft('right-click inside a 2×2 selection keeps the selection and the active cell',
+    await selected() === '0,0 0,1 1,0 1,1' && await active(1, 1));
+  await closeMenu();
+  await rightClick(cell(3, 2));
+  soft('right-click outside the selection makes that cell the active cell and the selection, then opens the cell menu',
+    await selected() === '3,2' && await active(3, 2) && (await menuLabels())[0] === 'Cut');
+  await closeMenu();
+
+  // Copy, Paste, Cut, Paste transposed and Transpose table through the menu (stubbed clipboard).
+  await stubClipboard('ok');
+  await click(cell(0, 0));
+  await click(cell(1, 1), 1, 8);
+  await rightClick(cell(1, 0));
+  const copied = await menuClick('Copy') && await waitFor(`window.__clip === '1\\t2\\n4\\t5'`);
+  await rightClick(cell(3, 1));
+  const pasted = await menuClick('Paste') && await waitFor(`(() => { const t = JSON.parse(window.StatLab.getStateJSON()).tables[0]; return t.rows[4][2] === '5'; })()`);
+  let r = await rows();
+  soft('Copy then Paste at another cell reproduces the block and returns the keyboard to the sheet',
+    copied && pasted && r[3][1] === '1' && r[3][2] === '2' && r[4][1] === '4' && r[4][2] === '5' && r[0][0] === '1' && await sheetFocused());
+  await click(cell(0, 0));
+  await click(cell(1, 1), 1, 8);
+  await rightClick(cell(0, 1));
+  await stubClipboard('ok', 'unchanged');
+  const cut = await menuClick('Cut') && await waitFor(`(() => { const t = JSON.parse(window.StatLab.getStateJSON()).tables[0]; return t.rows[0][0] === ''; })()`);
+  r = await rows();
+  soft('Cut copies the block and empties the source cells',
+    cut && await clip() === '1\t2\n4\t5' && r[0][0] === '' && r[0][1] === '' && r[1][0] === '' && r[1][1] === '' && r[0][2] === '3' && await sheetFocused());
+  await stubClipboard('ok', '7\t8\t9\n10\t11\t12');
+  await rightClick(cell(2, 0));
+  const tp = await menuClick('Paste transposed') && await waitFor(`(() => { const t = JSON.parse(window.StatLab.getStateJSON()).tables[0]; return t.rows[4][1] === '12'; })()`);
+  r = await rows();
+  soft('Paste transposed of a 2×3 block fills 3×2 at the clicked cell',
+    tp && JSON.stringify([r[2].slice(0, 2), r[3].slice(0, 2), r[4].slice(0, 2)]) === JSON.stringify([['7', '10'], ['8', '11'], ['9', '12']]) && await sheetFocused());
+  const expect = Object.assign(new D.DataTable('column'), JSON.parse(JSON.stringify((await state()).tables[0])));
+  expect.transpose();
+  await clearToast();
+  await rightClick(cell(0, 0));
+  const tt = await menuClick('⇄ Transpose table');
+  const now = (await state()).tables[0];
+  soft('⇄ Transpose table swaps the table as the button does and shows its toast',
+    tt && JSON.stringify(now.rows) === JSON.stringify(expect.rows) && JSON.stringify(now.columns.map((c) => c.name)) === JSON.stringify(expect.columns.map((c) => c.name))
+      && await toastIs('Transposed rows ↔ columns') && await sheetFocused());
+
+  // A refused clipboard: a toast says what to do instead, and the table is unchanged.
+  await loadTable(small);
+  await stubClipboard('reject');
+  const kept = JSON.stringify(await rows());
+  for (const [label, text] of [['Copy', 'Clipboard blocked. Use Ctrl+C.'], ['Cut', 'Clipboard blocked. Use Ctrl+X.'],
+    ['Paste', 'Clipboard blocked. Use Ctrl+V.'], ['Paste transposed', 'Clipboard blocked — use Ctrl+V, then ⇄ Transpose']]) {
+    await clearToast();
+    await rightClick(cell(0, 0));
+    const ok = await menuClick(label) && await toastIs(text);
+    soft('clipboard refused: ' + label + ' says "' + text + '" and changes nothing', ok && JSON.stringify(await rows()) === kept);
+  }
+  await closeMenu();
+  if (softFails.length) throw new Error(softFails.length + ' sheet-place / cell-menu checks failed: ' + softFails.join('; '));
+}
 
 app.whenReady().then(async () => {
   win = new BrowserWindow({ show: false, width: 1320, height: 860,
@@ -268,6 +490,8 @@ app.whenReady().then(async () => {
     check(type + ': right-click Rename with a cell draft open renames the column and keeps the draft',
       (await names())[0] === 'Control' && (await state()).tables[0].rows[1][0] === '7' && await value() === '5');
   }
+
+  await sheetPlaceChecks(errors);
 
   await fixture();
   await click(cell(0, 0));

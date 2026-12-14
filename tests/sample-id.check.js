@@ -1,4 +1,5 @@
 // Sample ID (Prism-style row title) column. Run: npm exec --offline -- electron tests/sample-id.check.js
+require('./support/headless'); // keep Electron test windows off the screen
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');

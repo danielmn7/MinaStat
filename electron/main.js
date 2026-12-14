@@ -1,9 +1,12 @@
-// StatLab — Electron main process. Wraps the web app as a native desktop application.
+// MinaStat — Electron main process. Wraps the web app as a native desktop application.
 const { app, BrowserWindow, Menu, dialog, shell, ipcMain } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 const { readRecovery, writeRecovery } = require('./project-session');
+const AssetCarry = require('./asset-carry');
+const ProjectFile = require('./project-file');
+const ProjectMigrations = require('../js/project-migrations.js');
 
 let win;
 // Absolute path of the project file currently being edited, or null when the
@@ -14,6 +17,10 @@ let offeredRecovery = null;
 let projectQueue = Promise.resolve();
 let documentVersion = 0;
 let lastCheckpointId = null;
+// Fingerprint of the project content as last opened or saved (see projectContent),
+// or null when the workspace holds nothing that was read from or written to a file.
+let savedContent = null;
+let quitting = false;
 
 function activeContext(context) {
   return context.window === win && !context.window.isDestroyed() && context.documentVersion === documentVersion;
@@ -23,7 +30,16 @@ function assertContext(context) {
 }
 async function runProject(js, context) {
   assertContext(context);
-  const result = await context.window.webContents.executeJavaScript(js, true);
+  // A request to a window that closes meanwhile may never settle; end it so the
+  // project queue cannot stall for the next window.
+  const contents = context.window.webContents;
+  let gone, result;
+  const closed = new Promise((_, reject) => {
+    gone = () => reject(Object.assign(new Error('The project window closed during this operation'), { windowClosed: true }));
+    contents.once('destroyed', gone);
+  });
+  try { result = await Promise.race([contents.executeJavaScript(js, true), closed]); }
+  finally { contents.removeListener('destroyed', gone); }
   assertContext(context);
   return result;
 }
@@ -36,7 +52,7 @@ function queueProject(operation) {
   const result = projectQueue.then(() => { assertContext(context); return operation(context); }).catch((e) => {
     // A dialog/IPC response from a destroyed or reloaded document is canceled,
     // never redirected through the mutable global win to its replacement.
-    if (!activeContext(context)) return null;
+    if (!activeContext(context) || (e && e.windowClosed)) return null;
     throw e;
   });
   projectQueue = result.catch(() => {});
@@ -52,17 +68,85 @@ async function checkpoint(context, json, token) {
   // without borrowing an older checkpoint's file association or using clocks.
   await runProject(`window.StatLab.stageRecoveryCheckpoint(${JSON.stringify(json)}, ${JSON.stringify(checkpointId)}, ${JSON.stringify(lastCheckpointId)})`, context);
   if (token !== workspaceToken) return false;
-  writeRecovery(recoveryFile(), json, currentProjectPath, checkpointId);
+  reportSaveState(context, json); // before the native write, so a failed write still updates the Save icon
+  writeRecovery(recoveryFile(), json, currentProjectPath, checkpointId, savedContent);
   lastCheckpointId = checkpointId;
   return true;
 }
 async function checkpointCurrent(context) {
-  try { await checkpoint(context, await runProject('window.StatLab.getStateJSON()', context), workspaceToken); }
-  catch (e) { if (activeContext(context)) dialog.showErrorBox('Recovery autosave failed', 'Your workspace is still open. Use Save to protect your work.\n\n' + String(e)); }
+  let json = null;
+  try { json = await runProject('window.StatLab.getStateJSON()', context); await checkpoint(context, json, workspaceToken); }
+  catch (e) {
+    if (json != null) reportSaveState(context, json); // the Save icon follows savedContent even when the backup failed
+    if (activeContext(context)) dialog.showErrorBox('Recovery autosave failed', 'Your workspace is still open. Use Save to protect your work.\n\n' + String(e));
+  }
 }
 function existingProject(filePath) {
   try { return !!filePath && fs.statSync(filePath).isFile(); }
   catch (e) { return false; }
+}
+
+// The parts of a project snapshot that are the user's work. Which item is
+// selected, collapsed sidebar groups and the id counter are not real changes.
+function projectContent(json) {
+  const { v, counter, active, navigator, _desktopRecovery, ...content } = JSON.parse(json);
+  const empty = ['tables', 'results', 'graphs', 'figures', 'assets'].every((key) => !Array.isArray(content[key]) || !content[key].length);
+  return { hash: createHash('sha256').update(JSON.stringify(content)).digest('hex'), empty };
+}
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('No response from the project window')), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+// Commits any open cell or text edit (as Save does), then compares the work
+// with what was last opened or saved. A never-saved workspace has unsaved
+// changes once it contains anything.
+async function hasUnsavedChanges(context) {
+  const current = projectContent(await withTimeout(runProject('window.StatLab.prepareSaveJSON()', context), 5000));
+  return savedContent ? current.hash !== savedContent : !current.empty;
+}
+// The Save icon (js/app.js renderSaveState) and the macOS close-button dot, by the same rule as
+// hasUnsavedChanges but from JSON already in hand: asking the page for prepareSaveJSON here would
+// blur an open cell editor. The close question never reads this; it makes its own fresh check.
+function reportSaveState(context, json) {
+  if (!activeContext(context)) return;
+  let unsaved;
+  try { const current = projectContent(json); unsaved = savedContent ? current.hash !== savedContent : !current.empty; }
+  catch (e) { return; }
+  context.window.webContents.send('project:saveState', { unsaved });
+  if (typeof context.window.setDocumentEdited === 'function') context.window.setDocumentEdited(unsaved);
+}
+async function reportCurrentSaveState(context) {
+  try { reportSaveState(context, await runProject('window.StatLab.getStateJSON()', context)); }
+  catch (e) { /* the icon keeps its last state; nothing else depends on it */ }
+}
+
+// → true when the window may close. Asks Save / Don't Save / Cancel only when
+// there are real changes; a canceled or failed save keeps the window open.
+async function confirmClose(context) {
+  let unsaved;
+  try { unsaved = await hasUnsavedChanges(context); }
+  catch (e) {
+    if (!activeContext(context)) return false;
+    const { response } = await dialog.showMessageBox(context.window, {
+      type: 'warning', buttons: ['Close Without Saving', 'Cancel'], defaultId: 1, cancelId: 1,
+      message: 'MinaStat could not check for unsaved changes.',
+      detail: 'Choose Cancel, then use Save if you have work to keep.',
+    });
+    return response === 0;
+  }
+  if (!unsaved) return true;
+  const name = currentProjectPath ? path.basename(currentProjectPath) : null;
+  const { response } = await dialog.showMessageBox(context.window, {
+    type: 'warning', buttons: ['Save', 'Don’t Save', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
+    message: name ? `Do you want to save the changes you made to “${name}”?` : 'Do you want to save this project?',
+    detail: name ? 'If you don’t save, your changes won’t be written to the project file.' : 'It hasn’t been saved to a project file yet.',
+  });
+  assertContext(context);
+  if (response === 2) return false;
+  if (response === 1) return true;
+  await saveProject(false, context);
+  return !(await hasUnsavedChanges(context));
 }
 
 function createWindow() {
@@ -70,13 +154,15 @@ function createWindow() {
   currentProjectPath = null;
   workspaceToken = randomUUID();
   offeredRecovery = null;
+  savedContent = null;
   win = new BrowserWindow({
     width: 1320,
     height: 860,
     minWidth: 900,
     minHeight: 600,
-    title: 'StatLab',
+    title: 'MinaStat',
     backgroundColor: '#f4f6f9',
+    show: process.env.STATLAB_HEADLESS !== '1', // tests run headless (tests/support/headless.js)
     webPreferences: {
       contextIsolation: true,
       spellcheck: false,
@@ -89,12 +175,27 @@ function createWindow() {
     return { action: 'deny' };
   });
   const owner = win;
+  // Closing the window (or quitting) first offers to save real changes.
+  let closeApproved = false, closing = false;
+  win.on('close', (event) => {
+    if (closeApproved || owner !== win) return;
+    event.preventDefault();
+    if (closing) return;
+    closing = true;
+    queueProject(confirmClose).catch(() => false).then((approved) => {
+      closing = false;
+      if (!approved || owner.isDestroyed()) { quitting = false; return; }
+      closeApproved = true;
+      if (quitting) app.quit(); else owner.close();
+    });
+  });
   win.webContents.on('did-start-loading', () => {
     if (owner !== win) return;
     documentVersion++;
     currentProjectPath = null;
     workspaceToken = randomUUID();
     offeredRecovery = null;
+    savedContent = null;
   });
   win.loadFile(path.join(__dirname, '..', 'index.html'));
   buildMenu();
@@ -111,25 +212,90 @@ async function setCurrentProject(filePath, context) {
   workspaceToken = randomUUID();
   offeredRecovery = null;
   const name = currentProjectPath ? path.basename(currentProjectPath) : null;
-  win.setTitle(name ? `StatLab — ${name}` : 'StatLab');
+  win.setTitle(name ? `MinaStat — ${name}` : 'MinaStat');
   await runProject(`window.StatLab.setProjectFile(${JSON.stringify(name)}, ${JSON.stringify(workspaceToken)})`, context);
+}
+
+// Project files: a .statlab package (one file holding the project and its images; see
+// electron/project-file.js) or a .json project (no images; older projects and scripting).
+// The format is detected from the file's first bytes and, when saving, from its extension.
+const PROJECT_FILTERS = [
+  { name: 'MinaStat Project', extensions: ['statlab'] },
+  { name: 'MinaStat Project as JSON', extensions: ['json'] },
+];
+const isJsonPath = (filePath) => /\.json$/i.test(filePath);
+const packagePathFor = (filePath) => filePath.replace(/(\.statlab)?\.json$/i, '') + '.statlab';
+function projectAssets(json) {
+  try { const list = JSON.parse(json).assets; return Array.isArray(list) ? list : []; } catch (e) { return []; }
+}
+function showNotice(context, message, detail) {
+  if (!activeContext(context)) return;
+  dialog.showMessageBox(context.window, { type: 'warning', message, detail }).catch(() => {});
+}
+
+// → { json, notices, newer }. Originals inside a package go into the image store.
+function readProjectFile(filePath) {
+  const bytes = fs.readFileSync(filePath);
+  const kind = ProjectFile.detect(bytes);
+  let json, notices = [], newer = false;
+  if (kind === 'package') {
+    const pkg = ProjectFile.readPackage(bytes);
+    for (const o of pkg.originals) assets().put(o.id, o.ext, o.bytes);
+    json = pkg.projectJson;
+    notices = pkg.notices.slice();
+    newer = pkg.newer;
+  } else if (kind === 'json') json = bytes.toString('utf8').replace(/^\ufeff/, '');
+  else throw new Error('That file is not a MinaStat project.');
+  let from;
+  try { const m = ProjectMigrations.migrate(JSON.parse(json)); newer = newer || m.newer; from = m.from; }
+  catch (e) { throw new Error('That file is not a valid MinaStat project.'); }
+  if (newer) {
+    notices.unshift(`“${path.basename(filePath)}” was saved by a newer version of MinaStat${from > ProjectMigrations.CURRENT ? ` (project version ${from})` : ''}. ` +
+      'It opened as an unsaved copy, so Save asks for a new file name and the original is never overwritten. Parts this version does not understand are not included in the copy.');
+  }
+  return { json, notices, newer };
 }
 
 async function openProject(context) {
   const { canceled, filePaths } = await dialog.showOpenDialog(context.window, {
-    title: 'Open StatLab project',
-    filters: [{ name: 'StatLab Project', extensions: ['json', 'statlab'] }],
+    title: 'Open MinaStat project',
+    filters: [{ name: 'MinaStat Project', extensions: ['statlab', 'json'] }],
     properties: ['openFile'],
   });
   if (canceled || !filePaths[0]) return;
   try {
     assertContext(context);
-    const text = fs.readFileSync(filePaths[0], 'utf8');
-    const ok = await runProject(`window.StatLab.loadStateJSON(${JSON.stringify(text)})`, context);
-    if (!ok) { dialog.showErrorBox('Open failed', 'That file is not a valid StatLab project.'); return; }
-    await setCurrentProject(filePaths[0], context);
+    const { json, notices, newer } = readProjectFile(filePaths[0]);
+    const ok = await runProject(`window.StatLab.loadStateJSON(${JSON.stringify(json)})`, context);
+    if (!ok) { dialog.showErrorBox('Open failed', 'That file is not a valid MinaStat project.'); return; }
+    savedContent = projectContent(await runProject('window.StatLab.getStateJSON()', context)).hash;
+    // A newer project is never bound to its file, so nothing can save over it.
+    await setCurrentProject(newer ? null : filePaths[0], context);
     await checkpointCurrent(context);
-  } catch (e) { if (activeContext(context)) dialog.showErrorBox('Open failed', String(e)); }
+    if (notices.length) showNotice(context, newer ? 'Opened as an unsaved copy' : 'Some attached files could not be read', notices.join('\n\n'));
+  } catch (e) { if (activeContext(context)) dialog.showErrorBox('Open failed', e && e.message ? e.message : String(e)); }
+}
+
+// Package bytes for `json`. Originals come from the image store, or else from the package
+// being replaced (and go back into the store), so clearing the cache never loses images.
+function packageFor(json, filePath) {
+  let previous;
+  const fromPrevious = (id) => {
+    if (previous === undefined) {
+      previous = null;
+      try { const b = fs.readFileSync(filePath); if (ProjectFile.detect(b) === 'package') previous = ProjectFile.readPackage(b); } catch (e) { previous = null; }
+    }
+    const found = previous && previous.originals.find((o) => o.id === id);
+    if (!found) return null;
+    try { assets().put(found.id, found.ext, found.bytes); } catch (e) { /* the package copy is still used */ }
+    return { ext: found.ext, bytes: found.bytes };
+  };
+  const original = (id) => {
+    const stored = assets().path(id);
+    if (stored && assets().verify({ id }) === 'ok') return { ext: path.extname(stored).slice(1), bytes: fs.readFileSync(stored) };
+    return fromPrevious(id);
+  };
+  return ProjectFile.writePackage(json, { original, appVersion: app.getVersion() });
 }
 
 // Save to the current project file, or fall back to "Save As" when there isn't
@@ -139,23 +305,41 @@ async function saveProject(forceDialog, context) {
   let filePath = currentProjectPath;
   if (filePath && !existingProject(filePath)) {
     await setCurrentProject(null, context);
+    savedContent = null;
+    reportSaveState(context, json); // the file is gone, so the work is unsaved even if the dialog is canceled
     filePath = null;
   }
-  if (forceDialog || !filePath) {
+  // A .json project cannot hold images: once it has some, Save asks for a .statlab file.
+  const hasImages = projectAssets(json).length > 0;
+  const needsPackage = !forceDialog && !!filePath && isJsonPath(filePath) && hasImages;
+  if (forceDialog || !filePath || needsPackage) {
     const res = await dialog.showSaveDialog(context.window, {
-      title: forceDialog ? 'Save StatLab project as…' : 'Save StatLab project',
-      defaultPath: filePath || 'project.statlab.json',
-      filters: [{ name: 'StatLab Project', extensions: ['json'] }],
+      title: needsPackage ? 'Save as a MinaStat project file' : forceDialog ? 'Save MinaStat project as…' : 'Save MinaStat project',
+      defaultPath: !filePath ? 'project.statlab' : hasImages && isJsonPath(filePath) ? packagePathFor(filePath) : filePath,
+      filters: PROJECT_FILTERS,
+      message: needsPackage ? 'This project has attached files, which a .json project file cannot hold. Save it as a .statlab project; the .json file is left as it is.' : undefined,
     });
     if (res.canceled || !res.filePath) return;
     assertContext(context);
     filePath = res.filePath;
     json = await runProject('window.StatLab.prepareSaveJSON()', context);
+    if (isJsonPath(filePath) && projectAssets(json).length) {
+      dialog.showErrorBox('Save failed', 'A .json project file cannot hold attached files. Save this project as a MinaStat Project (.statlab) instead.');
+      return;
+    }
   }
   try {
-    fs.writeFileSync(filePath, json, 'utf8');
+    let bytes, missing = [];
+    if (isJsonPath(filePath)) bytes = Buffer.from(json, 'utf8');
+    else ({ bytes, missing } = packageFor(json, filePath));
+    ProjectFile.atomicWrite(filePath, bytes);
+    savedContent = projectContent(json).hash;
     await setCurrentProject(filePath, context);
     await checkpointCurrent(context);
+    if (missing.length) {
+      const names = projectAssets(json).filter((a) => missing.includes(a.id)).map((a) => a.name || a.id.slice(0, 12));
+      showNotice(context, 'Saved without some attached files', `${names.length === 1 ? 'One attached file is' : names.length + ' attached files are'} missing on this computer and could not be saved in “${path.basename(filePath)}”: ${names.join(', ')}. If the file you opened still exists, keep it: it holds them.`);
+    }
   } catch (e) { if (activeContext(context)) dialog.showErrorBox('Save failed', String(e)); }
 }
 
@@ -165,6 +349,8 @@ function saveProjectAs(context) { return saveProject(true, context); }
 // exact offered record may reestablish the main process's trusted file path.
 async function getSession(context) {
   await setCurrentProject(null, context);
+  savedContent = null;
+  await reportCurrentSaveState(context);
   const record = readRecovery(recoveryFile());
   lastCheckpointId = record ? record.checkpointId : null;
   offeredRecovery = record ? { ...record, id: randomUUID() } : null;
@@ -183,6 +369,8 @@ async function restoreSession(context, id) {
   const ok = await runProject(`window.StatLab.loadStateJSON(${JSON.stringify(JSON.stringify(record.state))})`, context);
   if (!ok) return { restored: false };
   const missing = !!record.filePath && !existingProject(record.filePath);
+  // Restored work matches its file only if it is unchanged since the last save there.
+  savedContent = missing ? null : record.savedContent;
   await setCurrentProject(missing ? null : record.filePath, context);
   await checkpointCurrent(context);
   return { restored: true, missing };
@@ -191,10 +379,14 @@ async function startFresh(context) {
   // Do not checkpoint the empty workspace: preserve the recovery record until
   // the user actually creates new work or explicitly saves it.
   await setCurrentProject(null, context);
+  savedContent = null;
+  await reportCurrentSaveState(context);
 }
-async function replaceProject(context, json) {
+// A dropped project file counts as opened (unchanged); restored backups do not.
+async function replaceProject(context, json, options) {
   const ok = await runProject(`window.StatLab.loadStateJSON(${JSON.stringify(json)})`, context);
   if (!ok) return false;
+  savedContent = options && options.opened === true ? projectContent(await runProject('window.StatLab.getStateJSON()', context)).hash : null;
   await setCurrentProject(null, context);
   await checkpointCurrent(context);
   return true;
@@ -247,7 +439,6 @@ async function exportFigure() {
   if (canceled || !filePath) return;
   fs.writeFileSync(filePath, svg, 'utf8');
 }
-
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   const template = [
@@ -283,11 +474,13 @@ function buildMenu() {
         { label: 'Which test should I use?', click: () => run('window.StatLab.openGuide()') },
       ],
     },
-    { label: 'View', submenu: [{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
+    { label: 'View', submenu: [
+      { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }] },
     {
       label: 'Help',
       submenu: [
-        { label: 'About StatLab', click: () => dialog.showMessageBox(win, { type: 'info', title: 'StatLab', message: 'StatLab', detail: 'Scientific statistics & figures.\nDesktop edition.' }) },
+        { label: 'MinaStat Help', click: () => run('window.StatLab.openHelpDocs()') },
+        { label: 'About MinaStat', click: () => dialog.showMessageBox(win, { type: 'info', title: 'MinaStat', message: 'MinaStat', detail: 'Scientific statistics & figures.\nVersion ' + app.getVersion() + '.\n\nCopyright © 2026 Daniel Minassian.\nFree software under the GNU Affero General Public License, version 3. It comes with no warranty.\nSource: https://github.com/danielmn7/MinaStat' }) },
       ],
     },
   ];
@@ -317,6 +510,12 @@ projectIPC('session:restore', restoreSession);
 projectIPC('session:fresh', startFresh);
 projectIPC('project:replace', replaceProject);
 
+// A project file may hold images. Their original files are kept unchanged in <userData>/figure-assets
+// (electron/asset-carry.js), so that saving the project writes them back.
+let assetStore = null;
+const assets = () => assetStore || (assetStore = AssetCarry.open({ storeDir: path.join(app.getPath('userData'), 'figure-assets') }));
+
 app.whenReady().then(createWindow);
+app.on('before-quit', () => { quitting = true; });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });

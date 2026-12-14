@@ -321,5 +321,46 @@ const singlePh = T.twoWayPosthoc(single, 'tukey', 'colsWithinRow', { families: '
 ok('one value per cell compares column means', singlePh.direction === 'colMeans' && singlePh.comparisons.length === 6);
 each('one value per cell equals the pooled repeated-measures comparisons', singlePh.comparisons.map((c) => c.p), R.rm_pooled.tukey, nearP, 1e-6);
 
+// ---- Dunn's multiple comparisons test: Dunn's test with Bonferroni, as Prism names it ----
+// dunn.test and PMCMRplus (tests/dunn-reference.R, frozen in dunn-reference.json): every pair,
+// each vs a control that is not the first group, two chosen pairs, and after the Friedman test.
+{
+  const DR = require('./dunn-reference.json');
+  const kwr = T.kruskalWallis(DR.kw.groups.map((values, i) => ({ name: DR.kw.names[i], values })));
+  const all = T.dunnPosthoc(kwr, 'bonferroni').comparisons;
+  ok('Dunn-Bonferroni: every pair, in the reference order', all.map((c) => c.a + '/' + c.b).join() === DR.kw.all.pairs.map(([i, j]) => DR.kw.names[i] + '/' + DR.kw.names[j]).join());
+  all.forEach((c, i) => {
+    nearP(`Dunn-Bonferroni ${c.a} vs ${c.b} (dunn.test)`, c.p, DR.kw.all.p[i], 1e-9);
+    nearP(`Dunn-Bonferroni ${c.a} vs ${c.b} (PMCMRplus)`, c.p, DR.kw.all.p_pmcmr[i], 1e-9);
+  });
+  const ctl = T.dunnPosthoc(kwr, 'bonferroni', { family: 'control', control: DR.kw.control.control }).comparisons;
+  ok('Dunn-Bonferroni vs control A: three comparisons, each against A', ctl.length === 3 && ctl.every((c) => c.b === 'A'));
+  ctl.forEach((c) => nearP(`Dunn-Bonferroni ${c.a} vs A (PMCMRplus kwManyOneDunnTest)`, c.p, DR.kw.control.p[DR.kw.control.names.indexOf(c.a)], 1e-9));
+  const chosen = T.dunnPosthoc(kwr, 'bonferroni', { pairs: DR.kw.chosen.pairs }).comparisons;
+  ok('Dunn-Bonferroni: the two chosen pairs only', chosen.length === 2);
+  chosen.forEach((c, i) => nearP(`Dunn-Bonferroni chosen pair ${c.a} vs ${c.b}`, c.p, DR.kw.chosen.p[i], 1e-9));
+  const cols = DR.friedman.names.map((_, j) => DR.friedman.rows.map((r) => r[j]));
+  const fa = T.friedmanDunn(T.friedman(cols, DR.friedman.names), 'bonferroni').comparisons;
+  ok('Dunn-Bonferroni after Friedman: every pair', fa.length === 6);
+  fa.forEach((c, i) => nearP(`Dunn-Bonferroni after Friedman ${c.a} vs ${c.b} (PMCMRplus frdAllPairsSiegelTest)`, c.p, DR.friedman.all.p[i], 1e-9));
+}
+
+// ---- Welch's ANOVA as a chosen test (project version 27): the numbers its result sheet shows ----
+// come from T.oneWayANOVA(groups).welch; frozen from stats::oneway.test(var.equal = FALSE)
+// in welch-anova-reference.json (welch-anova-reference.R).
+{
+  const WR = require('./welch-anova-reference.json');
+  for (const name of ['equal_n', 'unequal_sd', 'four_groups']) {
+    const set = WR[name], w = T.oneWayANOVA(set.groups.map((values, i) => ({ name: 'G' + i, values }))).welch;
+    near(`Welch's ANOVA F, ${name} (oneway.test)`, w.F, set.F);
+    near(`Welch's ANOVA df1, ${name} (oneway.test)`, w.df1, set.df1);
+    near(`Welch's ANOVA df2, ${name} (oneway.test)`, w.df2, set.df2);
+    nearP(`Welch's ANOVA P, ${name} (oneway.test)`, w.p, set.p);
+  }
+  const u = T.oneWayANOVA(WR.unequal_sd.groups.map((values, i) => ({ name: 'G' + i, values })));
+  nearP('ordinary one-way ANOVA P, unequal_sd (oneway.test var.equal = TRUE)', u.p, WR.unequal_sd.ordinaryP);
+  ok('unequal_sd: the ordinary ANOVA P and Welch’s P fall on opposite sides of 0.05 (the verdict fixture)', u.p > 0.05 && u.welch.p < 0.05 && WR.unequal_sd.ordinaryP > 0.05 && WR.unequal_sd.p < 0.05);
+}
+
 console.log(`\n${pass} ANOVA checks passed${fail ? `, ${fail} FAILED` : ''}`);
 process.exit(fail ? 1 : 0);

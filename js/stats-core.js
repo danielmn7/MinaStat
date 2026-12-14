@@ -1,5 +1,5 @@
 /*
- * stats-core.js — Numerical foundation for StatLab
+ * stats-core.js — Numerical foundation for MinaStat
  * ------------------------------------------------
  * Special functions and probability distributions used by every test.
  * Implementations follow Numerical Recipes (gamma/beta) and well-known

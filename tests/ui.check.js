@@ -9,6 +9,13 @@ function ok(name, condition) {
   pass++;
 }
 
+const standardColors = ['#137DE0', '#C31418', '#66AB09', '#F76A0E', '#EACD1E', '#8809B5'];
+const standard = Charts.paletteById('prism'); // Retain the saved palette ID for existing projects.
+ok('Standard palette exposes the six requested colors in order', standard?.name === 'Standard palette' &&
+  standard.group === 'General' && JSON.stringify(standard.colors) === JSON.stringify(standardColors));
+ok('Standard palette cycles its six colors for additional series',
+  JSON.stringify(Charts.expandPalette(standard.colors, 8)) === JSON.stringify(standardColors.concat(standardColors.slice(0, 2))));
+
 // Grouped tables must retain one value per typed cell and expose the matrix shape
 // consumed by both grouped chart types.
 const table = new DataLib.DataTable('grouped');
@@ -79,10 +86,6 @@ function segmentDistance(p, s) {
 }
 // Smallest distance from any point centre to any error-bar stroke centre line.
 const whiskerGap = (svg, pts) => { const bars = whiskersOf(svg); return Math.min(...pts.map((p) => Math.min(...bars.map((s) => segmentDistance(p, s))))); };
-// Centre-to-stroke distance at which a marker of radius r keeps the layout's 1.5-px
-// gap from a whisker: its radius, its 0.8-px outline, and half the 1.3-px stroke.
-// Checks allow 0.01 px for the 2-decimal data-px/data-py rounding.
-const clearOfWhisker = (r) => r + 0.4 + 0.65 + 1.5;
 const crowded = [
   { name: 'Ctrl', values: [10, 10.05, 10.1, 10.02, 12, 9.98, 10.07, 14, 10.03] },
   { name: 'Drug', values: [20, 20, 20, 20.1, 19.9, 25, 15, 20.05] },
@@ -99,28 +102,54 @@ ok('identical values stay at the same height (y encodes the value)', (() => {
   return ys.length === 3 && ys.every((y) => y === ys[0]);
 })());
 ok('swarmed points stay inside their own category slot', insideSlots(dotSvg, dotPts) && insideSlots(barSvg, barPts));
-ok('points whose jittered spot is already clear (of points and the error bar) do not move', (() => {
-  const { left, width: slot } = slotsOf(dotSvg)[2], spread = Math.min(46, slot * 0.5), cx = left + slot / 2;
-  const bars = whiskersOf(dotSvg);
-  let seed = 2 * 131 + 17, kept = 0;
-  return dotPts.filter((p) => p.g === 2).every((p) => {
-    seed = (seed * 9301 + 49297) % 233280;
-    const jx = cx + (seed / 233280 - 0.5) * spread;
-    if (Math.min(...bars.map((s) => segmentDistance({ x: jx, y: p.y }, s))) < clearOfWhisker(3.6)) return true;   // on the error bar: must move
-    kept++;
-    return Math.abs(p.x - jx) < 0.01;
-  }) && kept >= 5;
+// Points sit on their column's centre line and move sideways only for a neighbour they
+// would cover. The error bar does not move them: they sit on it, and it is drawn over them.
+const bareDot = Charts.dotPlot(crowded, { errorType: 'none' }), barePts = pointsOf(bareDot);
+const centreOf = (svg, g) => { const { left, width } = slotsOf(svg)[g]; return left + width / 2; };
+ok('values far apart stack on the centre line: none is moved sideways', (() => {
+  const cx = centreOf(bareDot, 2), spread = barePts.filter((p) => p.g === 2);
+  return spread.length === 7 && spread.every((p) => Math.abs(p.x - cx) < 0.01);
 })());
-ok('isolated points keep their jitter spot even when their group has a packed cluster', (() => {
-  // Ctrl's ~10 cluster is too wide for the usual cloud, so the group is packed; 12 and 14 are far from it.
-  const { left, width: slot } = slotsOf(dotSvg)[0], spread = Math.min(46, slot * 0.5), cx = left + slot / 2;
-  let seed = 0 * 131 + 17;
-  const expected = crowded[0].values.map(() => { seed = (seed * 9301 + 49297) % 233280; return cx + (seed / 233280 - 0.5) * spread; });
-  const ctrl = dotPts.filter((p) => p.g === 0);
-  const cluster = ctrl.filter((p) => crowded[0].values[p.i] < 11);
-  const moved = cluster.some((p) => Math.abs(p.x - expected[p.i]) > 0.01);
-  return moved && ctrl.filter((p) => crowded[0].values[p.i] > 11).every((p) => Math.abs(p.x - expected[p.i]) < 0.01);
+ok('an error bar does not move the points: values far apart stay on the centre line, on the whisker', (() => {
+  // Spread: mean 14 ± SD 6.5, so 8 to 20 lie on the whisker's stem
+  return [[dotSvg, dotPts], [barSvg, barPts]].every(([svg, all]) => {
+    const cx = centreOf(svg, 2), spread = all.filter((p) => p.g === 2);
+    return spread.length === 7 && spread.every((p) => Math.abs(p.x - cx) < 0.01) && whiskerGap(svg, spread) < 0.01;
+  });
 })());
+ok('points pushed aside by a neighbour are shared between the two sides of the column', (() => {
+  // four pairs, each 6 px apart in height (their markers would overlap, yet they are not one row): the lower of each pair moves aside
+  const ys = [100, 106, 130, 136, 160, 166, 190, 196];
+  return [3, -3].every((pref) => {
+    const xs = Charts.swarmOffsets(ys.map((y) => ({ y, pref, r: 4 })), 30, 30);
+    const moved = xs.filter((x) => Math.abs(x) > 1);
+    return [0, 2, 4, 6].every((k) => xs[k] === 0) && moved.length === 4 && moved.filter((x) => x < 0).length === 2 && moved.every((x) => Math.abs(Math.abs(x) - Math.sqrt(8.8 * 8.8 - 36)) < 1e-6);
+  });
+})());
+ok('isolated points stay on the centre line when their group has a packed cluster, and the cluster is centred on the column', (() => {
+  // Ctrl's seven values near 10 cannot share a spot; 12 and 14 are far from them.
+  const cx = centreOf(bareDot, 0), ctrl = barePts.filter((p) => p.g === 0);
+  const cluster = ctrl.filter((p) => crowded[0].values[p.i] < 11).map((p) => p.x - cx);
+  return cluster.length === 7 && cluster.filter((x) => Math.abs(x) > 3).length >= 6 && Math.abs(Math.min(...cluster) + Math.max(...cluster)) < 0.02 &&
+    ctrl.filter((p) => crowded[0].values[p.i] > 11).every((p) => Math.abs(p.x - cx) < 0.01);
+})());
+ok('two near-equal values sit side by side, the same distance either side of the centre', (() => {
+  const svg = Charts.barChart([{ name: 'A', values: [1, 3, 5.55, 5.6] }, { name: 'B', values: [2, 4, 6] }], { showPoints: true, errorType: 'none' });
+  const cx = centreOf(svg, 0), a = pointsOf(svg).filter((p) => p.g === 0);
+  const pair = a.filter((p) => p.i >= 2).map((p) => p.x - cx).sort((u, v) => u - v);
+  return a.filter((p) => p.i < 2).every((p) => Math.abs(p.x - cx) < 0.01) && pair[0] < -3 && Math.abs(pair[0] + pair[1]) < 0.02 &&
+    pointsOf(svg).filter((p) => p.g === 1).every((p) => Math.abs(p.x - centreOf(svg, 1)) < 0.01);
+})());
+ok('markers that only come close stay stacked on the centre; markers that would overlap move apart by the full gap, never a fraction of a pixel', (() => {
+  // radius 4: markers touch at 8 px apart in height, and the layout keeps 0.8 px between neighbours
+  const at = (dy) => Charts.swarmOffsets([{ y: 100, pref: 3, r: 4 }, { y: 100 + dy, pref: 3, r: 4 }], 30, 30);
+  const close = at(8.5), touching = at(8), overlap = at(7.5);
+  return close.every((x) => x === 0) && touching.every((x) => x === 0) && overlap[0] === 0 && Math.abs(Math.abs(overlap[1]) - Math.sqrt(8.8 * 8.8 - 7.5 * 7.5)) < 1e-6;
+})());
+ok('a row of equal values is centred on its column, for an even and an odd count', [4, 5].every((n) => {
+  const xs = Charts.swarmOffsets(Array.from({ length: n }, (_, k) => ({ y: 100, pref: k % 2 ? 3 : -3, r: 4 })), 30, 30).sort((a, b) => a - b);
+  return xs.every((x, k) => k === 0 || Math.abs(x - xs[k - 1] - 8.8) < 1e-6) && Math.abs(xs[0] + xs[n - 1]) < 1e-6;
+}));
 ok('point layout is deterministic between renders', JSON.stringify(pointsOf(Charts.dotPlot(crowded, {}))) === JSON.stringify(dotPts));
 ok('wide symbols (diamonds) also keep clear of each other', (() => {
   const pts = pointsOf(Charts.dotPlot(crowded, { markers: ['diamond', 'diamond', 'diamond'] }));
@@ -130,13 +159,12 @@ ok('swarmOffsets packs exact ties side by side within the allowed width', (() =>
   const xs = Charts.swarmOffsets([0, 1, 2, 3, 4].map(() => ({ y: 100, pref: 0, r: 4 })), 30, 30).sort((a, b) => a - b);
   return xs.every((x, k) => k === 0 || x - xs[k - 1] >= 8.8 - 1e-9) && xs[0] >= -30 && xs[xs.length - 1] <= 30;
 })());
-ok('a very dense column stays finite, inside its slot, off its error bar and fast', (() => {
-  // far too many ties to keep apart: markers may overlap each other, but not the whisker
+ok('a very dense column stays finite, inside its slot and fast', (() => {
+  // far too many ties to keep apart: markers may overlap each other
   const dense = [{ name: 'Dense', values: Array.from({ length: 1200 }, (_, k) => 50 + (k % 5) * 0.001) }, { name: 'Other', values: [1, 2, 3] }];
   const t0 = Date.now();
   const svg = Charts.dotPlot(dense, {}), pts = pointsOf(svg);
-  return Date.now() - t0 < 2000 && pts.length === 1203 && pts.every((p) => isFinite(p.x)) && insideSlots(svg, pts) &&
-    whiskerGap(svg, pts) >= clearOfWhisker(3.6) - 0.01;
+  return Date.now() - t0 < 2000 && pts.length === 1203 && pts.every((p) => isFinite(p.x)) && insideSlots(svg, pts);
 })());
 ok('box plot spreads tied outliers instead of stacking them', (() => {
   const svg = Charts.boxPlot([{ name: 'A', values: [10, 11, 12, 11, 10, 12, 11, 10, 11, 12, 11, 10, 40, 40, 40] }], {});
@@ -144,46 +172,34 @@ ok('box plot spreads tied outliers instead of stacking them', (() => {
   return cx.length === 3 && cx[1] - cx[0] >= 7.2 && cx[2] - cx[1] >= 7.2;
 })());
 
-// Points beside an error bar slide sideways off the whisker instead of being drawn
-// across it (bar charts used to fade such points to 32% opacity instead).
-ok('bar chart points sit beside the error bar instead of across it', whiskersOf(barSvg).length === 12 && whiskerGap(barSvg, barPts) >= clearOfWhisker(3.1) - 0.01);
+// The error bar is drawn after its column's points, so it reads over the points on it
+// (bar charts once faded such points, then moved them aside; now they stay on the centre).
+const plotOf = (svg) => svg.match(/<g clip-path="url\(#pc_\d+\)">([\s\S]*?)<\/g>/)[1];
+// For each group: is its last point drawn before its first error-bar stroke?
+function whiskerOverPoints(svg, groups) {
+  const plot = plotOf(svg), strokes = Array.from(plot.matchAll(/<line [^>]*stroke="#1c2733" stroke-width="1\.3"\/>/g), (m) => m.index), per = strokes.length / groups;
+  return Number.isInteger(per) && per >= 2 && Array.from({ length: groups }, (_, g) => { const last = plot.lastIndexOf(`data-pg="${g}"`); return last >= 0 && last < strokes[g * per]; }).every(Boolean);
+}
+ok('bar chart: each error bar is drawn over its column\'s points', whiskersOf(barSvg).length === 12 && whiskerOverPoints(barSvg, 3));
 ok('bar chart points stay fully opaque (none faded behind the error bar)', !/\sopacity="/.test(barSvg));
-ok('dot plot points sit beside the error bar instead of across it', whiskersOf(dotSvg).length === 9 && whiskerGap(dotSvg, dotPts) >= clearOfWhisker(3.6) - 0.01);
-ok('error-bar clearance holds for every error type and for wide symbols', ['sd', 'sem', 'ci95'].every((errorType) => {
+ok('dot plot: each error bar is drawn over its column\'s points', whiskersOf(dotSvg).length === 9 && whiskerOverPoints(dotSvg, 3));
+ok('for every error type and for wide symbols, points keep clear of each other and inside their slots', ['sd', 'sem', 'ci95'].every((errorType) => {
   const markers = ['diamond', 'cross', 'square'];
   const bar = Charts.barChart(crowded, { showPoints: true, errorType, markers }), dot = Charts.dotPlot(crowded, { errorType, markers });
-  return [[bar, 3.1], [dot, 3.6]].every(([svg, r]) => {
-    const pts = pointsOf(svg);
-    return pts.every((p) => {
-      const R = r * [1.4, 1.3, 1.12][p.g];
-      return whiskerGap(svg, [p]) >= clearOfWhisker(R) - 0.01;
-    }) && insideSlots(svg, pts) && closestPair(pts) >= 2 * r;
-  });
+  return [[bar, 3.1], [dot, 3.6]].every(([svg, r]) => { const pts = pointsOf(svg); return pts.length === 24 && insideSlots(svg, pts) && closestPair(pts) >= 2 * r; });
 }));
-ok('one-sided error bars only keep points off the half that is drawn', (() => {
-  // mean 20.2 ± SD 6.3: replicates 0 and 5 (15, 16) lie on the lower half, and their
-  // jitter puts them on the centre line, which is clear when only the upper half is drawn
+ok('an error bar on one side or on both leaves every point on the centre line', (() => {
+  // values a marker or more apart, several of them on the whisker (mean 20.2 ± SD 6.3)
   const g = [{ name: 'A', values: [15, 26, 10, 30, 24, 16, 12, 28, 20, 22, 18, 21] }];
-  const one = Charts.barChart(g, { showPoints: true, errorType: 'sd', errorBothSides: false });
-  const both = Charts.barChart(g, { showPoints: true, errorType: 'sd' });
-  const offCentre = (svg, i) => { const s = slotsOf(svg)[0]; return Math.abs(pointsOf(svg).find((p) => p.i === i).x - (s.left + s.width / 2)); };
-  return whiskersOf(one).length === 2 && whiskerGap(one, pointsOf(one)) >= clearOfWhisker(3.1) - 0.01 &&
-    [0, 5].every((i) => offCentre(one, i) < 3 && offCentre(both, i) >= clearOfWhisker(3.1) - 0.01);
+  return [{ errorBothSides: false }, {}].every((o, k) => {
+    const svg = Charts.barChart(g, Object.assign({ showPoints: true, errorType: 'sd' }, o)), s = slotsOf(svg)[0], pts = pointsOf(svg);
+    return whiskersOf(svg).length === (k ? 4 : 2) && pts.length === 12 && pts.every((p) => Math.abs(p.x - (s.left + s.width / 2)) < 0.01);
+  });
 })());
-ok('swarmOffsets keeps tied points off a given error bar', (() => {
-  const bar = { y0: 80, y1: 120, caps: [80, 120], capW: 7, hw: 0.65 };
-  const onStem = Charts.swarmOffsets([0, 1, 2, 3].map(() => ({ y: 100, pref: 0, r: 4 })), 30, 30, bar).sort((a, b) => a - b);
-  const onCap = Charts.swarmOffsets([0, 1, 2].map(() => ({ y: 80, pref: 0, r: 4 })), 30, 30, bar);
-  return onStem.every((x, k) => Math.abs(x) >= 4 + 0.65 + 1.5 - 1e-9 && (k === 0 || x - onStem[k - 1] >= 8.8 - 1e-9)) &&
-    onCap.every((x) => Math.abs(x) >= 7 + 4 + 0.65 + 1.5 - 1e-9 && Math.abs(x) <= 30);
-})());
-ok('a slot too narrow to clear the whisker keeps points inside it, with the whisker drawn over them', (() => {
+ok('with many narrow columns, points stay inside their slot and each error bar is drawn over them', (() => {
   const many = Array.from({ length: 30 }, (_, k) => ({ name: 'G' + k, values: [10, 10.2, 9.8, 10.1, 9.9, 10.05] }));
   const svg = Charts.barChart(many, { showPoints: true }), pts = pointsOf(svg);
-  const plot = svg.match(/<g clip-path="url\(#pc_\d+\)">([\s\S]*?)<\/g>/)[1];
-  const columns = plot.split(/(?=<rect [^>]*rx="1\.5")/).filter((c) => c.includes('rx="1.5"'));
-  return pts.length === 180 && pts.every((p) => isFinite(p.x)) && insideSlots(svg, pts) && columns.length === 30 &&
-    columns.every((c) => c.lastIndexOf('class="data-point"') < c.indexOf('stroke-width="1.3"'));
+  return pts.length === 180 && pts.every((p) => isFinite(p.x)) && insideSlots(svg, pts) && whiskerOverPoints(svg, 30);
 })());
 ok('error bars that run below a log axis leave point placement finite', (() => {
   const groups = [{ name: 'A', values: [1, 2, 30, 4, 5, 0.5] }, { name: 'B', values: [10, 12, 11] }];
@@ -210,10 +226,48 @@ ok('compact figures are narrower than the full-width default, not stretched bars
   const svg = Charts.barChart(groups, {});
   return viewWidth(svg) < 400 && barRects(svg).every((b) => b.w <= 58);
 }));
+// two-digit tick numbers put the axis 51 from the left edge, so each slot is (580 - 51 - 24) / 2
 ok('turning compact spacing off restores the full-width layout exactly', (() => {
   const bars = barRects(Charts.barChart(two, { compactSpacing: false }));
-  return viewWidth(Charts.barChart(two, { compactSpacing: false })) === 580 && bars[0].x === 162.5 && bars[1].x === 405.5 && bars[0].w === 58;
+  return viewWidth(Charts.barChart(two, { compactSpacing: false })) === 580 && bars[0].x === 148.25 && bars[1].x === 400.75 && bars[0].w === 58;
 })());
+// The y-axis title keeps one gap from the tick numbers, whatever their width: the
+// distance from title to axis grows by the same amount for every extra digit.
+const yAxisGap = (svg) => {
+  const x0 = +svg.match(/<line x1="([\d.]+)" y1="[\d.]+" x2="\1" /)[1];
+  const title = svg.match(/<text transform="translate\(([\d.]+),[\d.]+\) rotate\(-90\)"/);
+  const ticks = Array.from(svg.matchAll(/<text x="([\d.]+)" y="[-\d.]+" text-anchor="end" font-size="[\d.]+" fill="#5b6b7b">([^<]*)</g)).filter((m) => +m[1] === x0 - 9).map((m) => m[2]);
+  return { x0, titleX: +title[1], ticks, digits: Math.max(...ticks.map((t) => t.length)), plain: ticks.length > 1 && ticks.every((t) => /^\d+$/.test(t)) };
+};
+const scaled = (k) => [{ name: 'Control', values: [2, 3, 4, 5].map((v) => v * k) }, { name: 'Treated', values: [5, 6, 7, 8].map((v) => v * k) }];
+const yGapCharts = (k, extra) => {
+  const g = scaled(k), cells = [[g[0].values, g[1].values], [g[1].values, g[0].values]], o = Object.assign({}, extra);
+  return { bar: Charts.barChart(g, o), dot: Charts.dotPlot(g, o), box: Charts.boxPlot(g, o), paired: Charts.pairedPlot(g[0].values, g[1].values, o),
+    xy: Charts.xyPlot([1, 2, 3, 4], g[1].values, o), grouped: Charts.groupedBar(cells, ['Day 0', 'Day 7'], ['WT', 'KO'], o), line: Charts.groupedLine(cells, ['Day 0', 'Day 7'], ['WT', 'KO'], o) };
+};
+ok('the y-axis title sits the same gap from the tick numbers in every chart, for 1-, 2- and 3-digit numbers', [{}, { compactSpacing: false }, { legendPosition: 'left' }, { fontStyle: { labelSize: 16 } }].every((extra) => {
+  const perDigit = [];
+  [1, 10, 100].forEach((k, i) => Object.values(yGapCharts(k, extra)).forEach((svg) => {
+    const a = yAxisGap(svg);
+    assert.ok(a.plain && a.digits === i + 1, 'fixture: whole-number ticks of ' + (i + 1) + ' digits, got ' + a.ticks.join(' '));
+    perDigit.push((a.x0 - a.titleX - 19) / a.digits);
+  }));
+  return perDigit.every((c) => c > 4 && Math.abs(c - perDigit[0]) < 0.011);
+}));
+ok('short tick numbers bring the axis toward the title; the title stays at the left edge', (() => {
+  const one = yAxisGap(Charts.barChart(scaled(1), {})), three3 = yAxisGap(Charts.barChart(scaled(100), {}));
+  return one.x0 < three3.x0 && three3.x0 < 70 && [one, three3].every((a) => a.titleX >= 18 && a.titleX < 19);
+})());
+ok('the survival y-axis title keeps the same gap for probabilities and percentages', (() => {
+  const curves = [{ name: 'A', n0: 3, steps: [{ time: 1, S: 0.66, d: 1 }, { time: 2, S: 0.33, d: 1 }], censorTimes: [] }];
+  const gapOf = (o) => { const a = yAxisGap(Charts.survivalPlot(curves, o)); return a.x0 - 9 - a.titleX - Math.max(...a.ticks.map((t) => t.replace('.', '').length * 0.57 + (t.includes('.') ? 0.25 : 0))) * 11.5; };
+  return [{}, { percent: true }, { atRisk: true }].every((o) => Math.abs(gapOf(o) - 10) < 0.011);
+})());
+ok('a legend at the left ends clear of the y-axis title', ['WT', 'Wild type littermates'].every((name) => {
+  const svg = Charts.groupedBar([[[1, 2, 3], [2, 3, 4]]], ['Day 0'], [name, 'KO'], { legendPosition: 'left' });
+  const a = yAxisGap(svg), legendX = +svg.match(/class="chart-legend"[^>]*><rect x="([\d.]+)"/)[1];
+  return legendX + 18 + name.length * 0.48 * 11.5 <= a.titleX - 10;   // about 0.48 em per character; the title's letters reach 10 left of its baseline
+}));
 ok('an explicit figure width keeps the full-width layout', viewWidth(Charts.barChart(two, { width: 640 })) === 640 && gapsOf(barRects(Charts.barChart(two, { width: 640 })))[0] > 200);
 ok('charts with many categories are unchanged by compact spacing', (() => {
   const eight = 'ABCDEFGH'.split('').map((name, i) => ({ name, values: [i + 2, i + 3, i + 4] }));
@@ -240,11 +294,11 @@ ok('a long title widens the figure but keeps the columns together under it', (()
     Math.abs((ys(titled) - ys(plain)) - (barRects(titled)[0].x - barRects(plain)[0].x)) < 1e-9;   // y-axis title moves with the plot
 })());
 ok('a dense point column gets the room it needs to stay clear in a compact figure', (() => {
-  // the tied row sits right on its own tiny error bar, so it must also make room for the caps
+  // 24 values in three near-equal heights: the slot widens until the rows fit side by side
   const tied = [{ name: 'Tied', values: Array.from({ length: 24 }, (_, k) => 50 + (k % 3) * 0.01) }, { name: 'Other', values: [10, 20, 30, 40] }];
   return [Charts.barChart(tied, { showPoints: true }), Charts.dotPlot(tied, {})].every((svg, k) => {
     const pts = pointsOf(svg), r = k ? 3.6 : 3.1;
-    return pts.length === 28 && closestPair(pts) >= 2 * r && whiskerGap(svg, pts) >= clearOfWhisker(r) - 0.01 && insideSlots(svg, pts) && viewWidth(svg) < 580;
+    return pts.length === 28 && closestPair(pts) >= 2 * r && insideSlots(svg, pts) && viewWidth(svg) < 580;
   });
 })());
 ok('grouped bar clusters sit close together, and turning compact spacing off restores them', (() => {

@@ -1,6 +1,6 @@
 // Unit tests for the .prism interpreter (js/prism-import.js).
 // Builds an in-memory { path -> text } file map shaped like a real Prism archive
-// and checks the mapping to StatLab tables. No ZIP/binary needed — the unzip path
+// and checks the mapping to MinaStat tables. No ZIP/binary needed — the unzip path
 // (DecompressionStream) is exercised in the browser preview instead.
 const P = require('../js/prism-import.js');
 
@@ -105,5 +105,25 @@ eq('object title -> group names use plain text', rg.groupNames, ['Control', 'Tre
 eq('object title -> sheet name uses plain text', rg.name, 'Grouped (rich)');
 ok('no "[object Object]" heading leaks through', !rg.groupNames.some((n) => /\[object Object\]/.test(n)));
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// ---- real .prism bytes: a ZIP archive, read through js/zip.js ----
+(async () => {
+  const Zip = require('../js/zip.js');
+  const zlib = require('zlib');
+  const entries = Object.keys(files).sort().map((name) => ({ name, bytes: Buffer.from(files[name]), method: /\.csv$/.test(name) ? 'store' : 'deflate' }));
+  const prism = Buffer.from(Zip.write(entries, { deflateRaw: (b) => zlib.deflateRawSync(b) }));
+  const arrayBuffer = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  const parsed = await P.parse(arrayBuffer(prism));
+  ok('a .prism ZIP (stored and deflated entries) parses to the same tables as its files', JSON.stringify(parsed) === JSON.stringify(P.interpret(files)));
+  const csv = Zip.list(prism).find((e) => /\.csv$/.test(e.name) && e.method === 0);
+  const damaged = Buffer.from(prism);
+  const at = csv.data.byteOffset - prism.byteOffset + csv.data.findIndex((c) => c >= 0x31 && c <= 0x39);
+  damaged[at] ^= 1;   // one digit changes, e.g. 1 -> 0
+  let message = '';
+  try { await P.parse(arrayBuffer(damaged)); } catch (e) { message = e.message; }
+  ok('a damaged .prism file is reported instead of importing changed numbers', /damaged/.test(message));
+  let notZip = '';
+  try { await P.parse(arrayBuffer(Buffer.from('not a zip file at all, just text'))); } catch (e) { notZip = e.message; }
+  ok('a file that is not a .prism archive is reported', /Not a valid \.prism file/.test(notZip));
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

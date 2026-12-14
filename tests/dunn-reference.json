@@ -1,0 +1,66 @@
+{
+  "kw": {
+    "names": ["Ctl", "A", "B", "C"],
+    "groups": [
+      [3.1, 4.2, 4.2, 5, 3.8],
+      [5.5, 6.1, 4.2, 7.3, 6.8, 5.9],
+      [8.199999999999999, 7.7, 9.1, 6.8, 8.800000000000001],
+      [4.9, 5, 6.1, 5.5]
+    ],
+    "all": {
+      "pairs": [
+        [0, 1],
+        [0, 2],
+        [0, 3],
+        [1, 2],
+        [1, 3],
+        [2, 3]
+      ],
+      "p": [0.207135699211377, 0.001048546162068463, 1, 0.4255789294739285, 1, 0.1543217768477251],
+      "p_pmcmr": [0.207135699211377, 0.001048546162068463, 1, 0.4255789294739285, 1, 0.1543217768477251],
+      "source": "dunn.test::dunn.test(method = 'bonferroni', altp = TRUE); PMCMRplus::kwAllPairsDunnTest(p.adjust.method = 'bonferroni')"
+    },
+    "control": {
+      "control": 1,
+      "names": ["Ctl", "B", "C"],
+      "p": [0.1035678496056885, 0.2127894647369643, 1],
+      "source": "PMCMRplus::kwManyOneDunnTest(p.adjust.method = 'bonferroni'), control A"
+    },
+    "chosen": {
+      "pairs": [
+        [0, 2],
+        [1, 3]
+      ],
+      "p": [0.0003495153873561543, 1],
+      "source": "COMPOSED: dunn.test::dunn.test(method = 'none', altp = TRUE) times 2 selected pairs"
+    }
+  },
+  "friedman": {
+    "names": ["Base", "Wk1", "Wk2", "Wk3"],
+    "rows": [
+      [5.1, 6, 6, 7.2],
+      [4.8, 5.5, 6.3, 6.1],
+      [6.2, 6.2, 7, 7.9],
+      [5, 5.9, 5.4, 6.8],
+      [4.4, 5.2, 6.6, 6.6],
+      [5.7, 6.1, 6.9, 7.5]
+    ],
+    "all": {
+      "pairs": [
+        [0, 1],
+        [0, 2],
+        [0, 3],
+        [1, 2],
+        [1, 3],
+        [2, 3]
+      ],
+      "p": [0.8766027957805341, 0.0607592389099325, 0.002079716106807999, 1, 0.2018881552485698, 1],
+      "source": "PMCMRplus::frdAllPairsSiegelTest(p.adjust.method = 'bonferroni'): z on the mean ranks within rows, sqrt(k(k+1)/(6n))"
+    }
+  },
+  "versions": {
+    "R": "R version 4.6.2 (2026-10-29)",
+    "dunn.test": "1.4.3",
+    "PMCMRplus": "1.9.13"
+  }
+}

@@ -1,4 +1,4 @@
-// Generates build/icon.png (256×256 RGBA) — a small StatLab logo, no image libs needed.
+// Generates build/icon.png (256×256 RGBA) — a small MinaStat logo, no image libs needed.
 const zlib = require('zlib');
 const fs = require('fs');
 const path = require('path');

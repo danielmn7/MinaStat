@@ -1,0 +1,45 @@
+{
+  "versions": {
+    "R": "R version 4.6.2 (2026-10-29)"
+  },
+  "equal_n": {
+    "groups": [
+      [22, 24, 21, 25, 23],
+      [30, 28, 31, 27, 29],
+      [26, 25, 27, 24, 28]
+    ],
+    "F": 16.6153846153846,
+    "df1": 2,
+    "df2": 8,
+    "p": 0.00141734050428262,
+    "ordinaryP": 0.000244140625,
+    "source": "stats::oneway.test(var.equal = FALSE); ordinaryP: var.equal = TRUE"
+  },
+  "unequal_sd": {
+    "groups": [
+      [10.1, 9.8, 10.4, 10, 9.7, 10.3],
+      [10.5, 10.9, 10.4, 10.8, 10.6, 10.7],
+      [4, 25, 8, 20]
+    ],
+    "F": 9.09724590716801,
+    "df1": 2,
+    "df2": 5.97269737326228,
+    "p": 0.0153858045790527,
+    "ordinaryP": 0.382677054882608,
+    "source": "stats::oneway.test(var.equal = FALSE); ordinaryP: var.equal = TRUE"
+  },
+  "four_groups": {
+    "groups": [
+      [22, 24, 21, 25, 23, 26],
+      [30, 28, 31, 27, 29],
+      [26, 25, 27, 24, 28, 30, 31],
+      [35, 31, 38, 29]
+    ],
+    "F": 11.1650615269863,
+    "df1": 3,
+    "df2": 8.58481078511553,
+    "p": 0.00252025176463011,
+    "ordinaryP": 0.000124633642443744,
+    "source": "stats::oneway.test(var.equal = FALSE); ordinaryP: var.equal = TRUE"
+  }
+}

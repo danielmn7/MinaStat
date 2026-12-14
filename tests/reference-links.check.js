@@ -11,6 +11,7 @@ const electron = {
   app: { whenReady: () => ({ then: (fn) => fn() }), on: () => {} },
   BrowserWindow: class {
     constructor() { this.webContents = { setWindowOpenHandler: (fn) => { handler = fn; }, on: () => {} }; }
+    on() {}
     loadFile() {}
   },
   Menu: { buildFromTemplate: (template) => template, setApplicationMenu: () => {} },

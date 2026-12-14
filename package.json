@@ -1,26 +1,34 @@
 {
-  "name": "statlab",
-  "version": "1.3.0",
-  "description": "StatLab — Scientific statistics & figures (desktop app)",
+  "name": "minastat",
+  "version": "1.4.0",
+  "description": "MinaStat — Scientific statistics & figures (desktop app)",
   "main": "electron/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node tests/check.js && node tests/anova.check.js && node tests/rm-mixed.check.js && node tests/exact-rank.check.js && node tests/variance.check.js && node tests/reference-links.check.js && node tests/prism.check.js && node tests/ui.check.js && node tests/project-session-store.check.js && node tests/symbols.check.js",
-    "test:ui": "electron tests/navigator.check.js && electron tests/sidebar.check.js && electron tests/analysis.check.js && electron tests/anova-ui.check.js && electron tests/rm-mixed-ui.check.js && electron tests/variance-ui.check.js && electron tests/sheet-edit.check.js && electron tests/sample-id.check.js && electron tests/figure-layout.check.js && electron tests/chart-hover.check.js && electron tests/reuse.check.js && electron tests/symbols-ui.check.js && node tests/project-session.check.js",
+    "help:build": "node tools/build-help.js",
+    "pretest": "node tools/build-help.js --check",
+    "predist": "node tools/build-help.js --check",
+    "predist:win": "node tools/build-help.js --check",
+    "test": "node tests/check.js && node tests/anova.check.js && node tests/stat-advice.check.js && node tests/multi-t.check.js && node tests/lognormal.check.js && node tests/lognormal-anova.check.js && node tests/median-error-bars.check.js && node tests/rm-mixed.check.js && node tests/exact-rank.check.js && node tests/permutation.check.js && node tests/csv-export.check.js && node tests/holm-pairwise.check.js && node tests/twoway-contrast.check.js && node tests/twoway-both.check.js && node tests/twoway-intervals.check.js && node tests/variance.check.js && node tests/reference-links.check.js && node tests/prism.check.js && node tests/ui.check.js && node tests/help-search.check.js && node tests/headless.check.js && node tests/project-session-store.check.js && node tests/symbols.check.js && node tests/charts-publication.check.js && node tests/figure-svg.check.js && node tests/axis-label-scripts.check.js && node tests/mark-pick.check.js && node tests/nav-figures.check.js && node tests/combine-data.check.js && node tests/log-transform.check.js && node tests/zip.check.js && node tests/project-file.check.js && node tests/third-party-notices.check.js && node tests/sig-clearance.check.js && node tests/sig-offset.check.js && node tests/slant-labels.check.js && node tests/legend-toggle.check.js && node tests/points-error-bar.check.js && node tests/graph-order.check.js && node tests/swap-factors.check.js && node tests/app-contents.check.js",
+    "test:ui": "electron tests/navigator.check.js && electron tests/sidebar.check.js && electron tests/navigator-figures.check.js && electron tests/outlier-removal.check.js && electron tests/csv-export-ui.check.js && electron tests/combine-data-ui.check.js && electron tests/log-transform-ui.check.js && electron tests/analysis.check.js && electron tests/anova-ui.check.js && electron tests/stat-advice-ui.check.js && electron tests/multi-t-ui.check.js && electron tests/multi-t-compare-ui.check.js && electron tests/lognormal-ui.check.js && electron tests/median-error-bars-ui.check.js && electron tests/rm-mixed-ui.check.js && electron tests/variance-ui.check.js && electron tests/pair-tests-ui.check.js && electron tests/permutation-ui.check.js && electron tests/graph-statistics.check.js && electron tests/analysis-columns.check.js && electron tests/sheet-edit.check.js && electron tests/sample-id.check.js && electron tests/figure-layout.check.js && electron tests/chart-hover.check.js && electron tests/reuse.check.js && electron tests/symbols-ui.check.js && electron tests/project-package.check.js && electron tests/compact-controls.check.js && electron tests/sig-offset-ui.check.js && electron tests/swap-factors-ui.check.js && electron tests/unsaved-changes.check.js && electron tests/save-state.check.js && node tests/project-session.check.js",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win"
   },
-  "author": "StatLab",
-  "license": "MIT",
+  "author": "Daniel Minassian",
+  "license": "AGPL-3.0-only",
+  "private": true,
   "devDependencies": {
     "electron": "^43.0.0",
-    "electron-builder": "^24.13.3"
+    "electron-builder": "^24.13.3",
+    "marked": "18.2.0"
   },
   "build": {
-    "appId": "com.statlab.desktop",
-    "productName": "StatLab",
+    "appId": "com.minastat.desktop",
+    "productName": "MinaStat",
     "files": [
       "index.html",
+      "LICENSE",
+      "THIRD_PARTY_NOTICES.md",
       "css/**/*",
       "js/**/*",
       "electron/**/*"
@@ -30,12 +38,12 @@
       "icon": "build/icon.png"
     },
     "nsis": {
-      "artifactName": "StatLab-Setup-${version}.exe",
+      "artifactName": "MinaStat-Setup-${version}.exe",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "StatLab"
+      "shortcutName": "MinaStat"
     },
     "mac": {
       "target": "dmg"
