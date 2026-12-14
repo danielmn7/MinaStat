@@ -58,7 +58,7 @@ Number cells in the data grid do not show the Ω button, but typed shortcuts and
 
 ## Open Prism projects
 
-Choose **File → Open Prism** or drag a modern `.prism` file onto the window. MinaStat imports recognized Column, Grouped, XY and Survival data layouts and puts Prism's recorded analyses and result notes in each table's Notes. The notes are historical context, not converted live MinaStat results: re-run analyses in MinaStat and verify the imported data.
+Choose **File → Open Prism** or drag a modern `.prism` file onto the window. MinaStat imports recognized Column, Grouped, XY and Survival data layouts and puts Prism's recorded analyses and result notes in each table's Notes. The notes are historical context, not converted live MinaStat results: re-run analyses in MinaStat and verify the imported data. MinaStat is not affiliated with GraphPad Software; see [Help home](README.md).
 
 ## Save, open and recover
 

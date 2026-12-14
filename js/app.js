@@ -3830,7 +3830,7 @@
       const title = both ? 'Normality and lognormality tests' : 'Lognormality tests';
       const node = card(title, ...blocks, groupedUnitNote(table),
         el('div', { class: 'note' }, '✓ = consistent with the distribution tested (p ≥ 0.05); ✗ = deviates from it (p < 0.05). With large n, tiny deviations become significant; with small n, data often pass both tests, so also consider what was measured (concentrations, EC50s and cell counts are often lognormal) and inspect the plot.'),
-        el('div', { class: 'note' }, '“Which fits better” fits both distributions by maximum likelihood and compares the two likelihoods (Burnham and Anderson, as in GraphPad Prism). It compares only these two distributions: it does not show that either fits well.'));
+        el('div', { class: 'note' }, '“Which fits better” fits both distributions by maximum likelihood and compares the two likelihoods (Burnham and Anderson’s method, the one GraphPad’s Statistics Guide describes). It compares only these two distributions: it does not show that either fits well.'));
       return wrap(title, node, null);
     }
 

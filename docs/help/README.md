@@ -17,4 +17,10 @@ This guide describes the functionality in this source checkout. A released insta
 
 MinaStat assists with analysis and graphing; it cannot determine the correct experimental design or certify everything an author must verify.
 
+## GraphPad Prism
+
+GraphPad and GraphPad Prism are trademarks of GraphPad Software, LLC. MinaStat is independent software. It is not affiliated with, sponsored by or endorsed by GraphPad Software, and the names are used only to say which files MinaStat opens and which published methods it follows.
+
+MinaStat is checked against R, SciPy and published references, not against GraphPad Prism: Prism was not run to build or test it. Where this guide says a method is "as in Prism" or follows Prism's Statistics Guide, it means the method is the one GraphPad documents. MinaStat does not promise output identical to Prism's, so check anything that matters.
+
 To cite MinaStat in a paper, see [How to cite](../../README.md#how-to-cite).
