@@ -260,7 +260,7 @@ graph titles and axis labels, notes, dialogs — accepts special symbols
   29), the **Mann-Whitney** ratio (Hodges–Lehmann,
   with the confidence level its interval reaches), **lognormality tests** (the three
   normality tests on the logarithms) with which of normal and lognormal fits better
-  (Burnham and Anderson, as in Prism), and the graph setting **Geometric mean only**
+  (Burnham and Anderson, the method GraphPad's Statistics Guide describes), and the graph setting **Geometric mean only**
   on a log axis. Project version 27.
 - **Log transform** — **㏒ Log transform…** (a table's right-click menu, the Data menu, or the
   last card in Analyze) makes a new table holding log₁₀, ln or log₂ of each value of a Column,
@@ -270,8 +270,8 @@ graph titles and axis labels, notes, dialogs — accepts special symbols
   as with Prism's Transform analysis. Project version 29.
 - **Median error bars** — **Error bars: Median with interquartile range**, **Median with
   range**, **Median with 95% CI** and **Median only** on bar, column scatter, grouped bar
-  and grouped line graphs. Quartiles follow Prism's rule (Hyndman and Fan definition 6);
-  the 95% CI of the median is Prism's binomial interval (Zar), drawn for groups of six
+  and grouped line graphs. Quartiles use Hyndman and Fan definition 6, the rule GraphPad documents for Prism;
+  the 95% CI of the median is the binomial interval (Zar) that GraphPad documents for Prism, drawn for groups of six
   or more values. Checked against R and SciPy. Box plots keep linear-interpolation
   quartiles (definition 7, as R, ggplot2 and Matplotlib) with Tukey whiskers, which now
   end at the box instead of inside it when no value lies between the box and its fence.
@@ -438,6 +438,7 @@ Prism project. Each Prism data table becomes a MinaStat table — Column, Groupe
 replicate counts, and row titles. Anything Prism recorded about a table — **which
 analyses were run and their result notes** — is dropped into that table's **Notes**,
 marked as imported from Prism, ready for the numbers to be re-analyzed in MinaStat.
+MinaStat is not affiliated with GraphPad Software (see [Trademarks](#trademarks)).
 
 ### Notes
 Every data table has a **Notes** panel beside it (collapsible with **Hide**). Write
@@ -462,6 +463,8 @@ The statistics engine is verified against authoritative references — see
 - Shapiro-Wilk coefficients vs Shapiro & Wilk (1965) Table 5.
 - Grubbs' G vs the NIST example.
 - Kaplan-Meier medians and log-rank χ² = 16.79 vs the Freireich leukemia dataset.
+
+MinaStat is checked against R, SciPy and published references, not against GraphPad Prism: Prism was not run to build or test it. Where this guide says a method is "as in Prism" or follows Prism's Statistics Guide, it means the method is the one GraphPad documents. MinaStat does not promise output identical to Prism's, so check anything that matters.
 
 Run the checks (requires Node and Python):
 
@@ -553,3 +556,7 @@ study, share and change it, and anything you distribute or offer over a network 
 built on it must be offered under the same license, with its source. It comes with no
 warranty. Versions 1.3.0 and earlier were released, under the name StatLab, under the MIT
 License.
+
+### Trademarks
+
+GraphPad and GraphPad Prism are trademarks of GraphPad Software, LLC. MinaStat is independent software. It is not affiliated with, sponsored by or endorsed by GraphPad Software, and the names are used only to say which files MinaStat opens and which published methods it follows.

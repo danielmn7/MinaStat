@@ -480,7 +480,7 @@ function buildMenu() {
       label: 'Help',
       submenu: [
         { label: 'MinaStat Help', click: () => run('window.StatLab.openHelpDocs()') },
-        { label: 'About MinaStat', click: () => dialog.showMessageBox(win, { type: 'info', title: 'MinaStat', message: 'MinaStat', detail: 'Scientific statistics & figures.\nVersion ' + app.getVersion() + '.\n\nCopyright © 2026 Daniel Minassian.\nFree software under the GNU Affero General Public License, version 3. It comes with no warranty.\nSource: https://github.com/danielmn7/MinaStat' }) },
+        { label: 'About MinaStat', click: () => dialog.showMessageBox(win, { type: 'info', title: 'MinaStat', message: 'MinaStat', detail: 'Scientific statistics & figures.\nVersion ' + app.getVersion() + '.\n\nCopyright © 2026 Daniel Minassian.\nFree software under the GNU Affero General Public License, version 3. It comes with no warranty.\n\nGraphPad Prism is a trademark of GraphPad Software, LLC. MinaStat is not affiliated with or endorsed by GraphPad Software.\nSource: https://github.com/danielmn7/MinaStat' }) },
       ],
     },
   ];
