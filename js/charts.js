@@ -1088,6 +1088,64 @@ const Charts = (function (FigureSVG) {
     return f;
   }
 
+  // ---- second row of x-axis labels (opts.xGroupLabels, project version 30) ----
+  // One text per x-axis group, in drawn order. Neighbouring groups with the same (trimmed, non-blank)
+  // text join into one span, drawn under the group names with a line (default), a bracket whose ends
+  // turn up (opts.xGroupLine 'bracket') or the text alone ('none'). opts.xGroupShorten (true) drops a
+  // span's words from the front of each name under it ("WT Vehicle" under "WT" shows "Vehicle").
+  // The column chart families draw it; absent or all blank draws exactly what they drew before.
+  const XGROUP_CHARTS = ['bar', 'dot', 'box'];
+  const XGROUP_GAP = 7, XGROUP_LINE_GAP = 6, XGROUP_INSET = 6, XGROUP_TICK = 5;
+  function xGroupSpans(opts, n) {
+    const list = opts && Array.isArray(opts.xGroupLabels) ? opts.xGroupLabels : null, out = [];
+    if (!list) return out;
+    for (let i = 0; i < n; i++) {
+      const text = typeof list[i] === 'string' ? list[i].trim() : '', last = out[out.length - 1];
+      if (text && last && last.text === text && last.to === i - 1) last.to = i;
+      else if (text) out.push({ text, from: i, to: i });
+    }
+    return out;
+  }
+  // The spans and the names drawn under the axis (shortened when asked).
+  function xGroupOf(opts, names) {
+    const spans = xGroupSpans(opts, names.length);
+    if (!(opts && opts.xGroupShorten === true) || !spans.length) return { spans, names };
+    return { spans, names: names.map((name, i) => {
+      const sp = spans.find((s) => i >= s.from && i <= s.to), str = String(name);
+      const rest = sp && str.startsWith(sp.text + ' ') ? str.slice(sp.text.length + 1).trim() : '';
+      return rest || name;
+    }) };
+  }
+  const xGroupStyle = (opts) => (opts && (opts.xGroupLine === 'bracket' || opts.xGroupLine === 'none') ? opts.xGroupLine : 'line');
+  // Units the second row adds below the names: a gap, the line, one line of text.
+  function xGroupRoom(opts, xg, size) {
+    return xg.spans.length ? Math.ceil(XGROUP_GAP + (xGroupStyle(opts) === 'none' ? 0 : XGROUP_LINE_GAP) + (SLANT_ASC + SLANT_DESC) * size) : 0;
+  }
+  // As slantHeight: an automatic height grows by the row's room, so the plot keeps its height.
+  function xGroupHeight(next, orig, xg, size) {
+    const room = xGroupRoom(orig, xg, size);
+    if (!room || (+orig.height > 0 && !orig.slantAutoHeight)) return next;
+    return Object.assign({}, next, { height: (+next.height > 0 ? +next.height : 420) + room });
+  }
+  function xGroupMargin(margin, opts, xg, size) {
+    const room = xGroupRoom(opts, xg, size);
+    if (!room) return margin;
+    return Object.assign({}, margin, { bottom: (margin && margin.bottom != null ? margin.bottom : 64) + room });
+  }
+  // The row itself, just under the lowest point of the names (level or slanted: f.slantDrop).
+  function xGroupSVG(opts, f, xg, n, ts, mk) {
+    if (!xg.spans.length) return '';
+    const size = ts.catSize, slot = f.pw / n, style = xGroupStyle(opts), sw = mw(mk.axis, 1.3);
+    const top = +(f.y1 + 18 + SLANT_DESC * size + (f.slantDrop || 0) + XGROUP_GAP).toFixed(2);
+    const base = +(top + (style === 'none' ? 0 : XGROUP_LINE_GAP) + SLANT_ASC * size).toFixed(2), up = +(top - XGROUP_TICK).toFixed(2);
+    return xg.spans.map((sp) => {
+      const xa = +(f.x0 + slot * sp.from + XGROUP_INSET).toFixed(2), xb = +(f.x0 + slot * (sp.to + 1) - XGROUP_INSET).toFixed(2);
+      const mark = style === 'line' ? `<line x1="${xa}" y1="${top}" x2="${xb}" y2="${top}" stroke="#1c2733" stroke-width="${sw}"/>`
+        : style === 'bracket' ? `<path d="M${xa} ${up}V${top}H${xb}V${up}" fill="none" stroke="#1c2733" stroke-width="${sw}"/>` : '';
+      return `<g class="x-group-label" data-xgroup="${sp.from}">${mark}<text x="${+((xa + xb) / 2).toFixed(2)}" y="${base}" text-anchor="middle" font-size="${size}" fill="#1c2733">${esc(sp.text)}</text></g>`;
+    }).join('');
+  }
+
   // ---- 1. bar chart with error bars ----
   function barChart(groups, opts = {}) { return sigFitTop(opts, (o) => barChartOnce(groups, o)); }
   function barChartOnce(groups, opts = {}) {
@@ -1121,14 +1179,15 @@ const Charts = (function (FigureSVG) {
     const both = opts.errorBothSides !== false, beside = besideErrorBar(opts);
     const barOf = (st, Y, off) => (beside && hasBar(st) ? errorBarShape(Y, st.m, st.err, both, 7, mw(mk.error, 1.3) / 2, off, st.hi !== undefined ? [st.lo, st.hi] : undefined) : null);
     // compact layout: slots fit the bars, their names and (when shown) each point column
-    const sl = slantRoom(opts, stats.map((st) => st.name), ts.catSize, false, ts.family);   // slanted names: room, and no slot widened for them
-    opts = slantHeight(opts, sl);
-    const margin = yMargin(opts, slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), scale, ts);   // raised brackets get room
+    const xg = xGroupOf(opts, stats.map((st) => st.name));   // a second row of labels under the names, when set
+    const sl = slantRoom(opts, xg.names, ts.catSize, false, ts.family);   // slanted names: room, and no slot widened for them
+    opts = xGroupHeight(slantHeight(opts, sl), opts, xg, ts.catSize);
+    const margin = yMargin(opts, xGroupMargin(slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), opts, xg, ts.catSize), scale, ts);   // raised brackets get room
     const f0 = frame(Object.assign({}, opts, { margin })), upY = (v) => scale.frac(v) * f0.ph;
     const swarm = opts.showPoints ? groups.map((g, i) => swarmSlot(g.values.map(upY),
       g.values.reduce((r, _, vi) => Math.max(r, markerRadius(mw(mk.point, 3.1), ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), mw(mk.pointBorder, 0.8))), 0),
       barOf(stats[i], upY, -Infinity))) : [];
-    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : stats.map((st) => st.name), ts, swarm),
+    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : xg.names, ts, swarm),
       bottomRowPlot(f0.m, ts.hideKey ? '' : errLabel(errType), t, ts.noteSize, ts.family), titleRoom(opts.title, ts)), margin, sl, (fr) => stats.map((_, i) => fr.x0 + fr.pw / n * (i + 0.5)));
     const sc = withY(f, scale);
     const uid = ++_uid;
@@ -1172,8 +1231,9 @@ const Charts = (function (FigureSVG) {
       }
       marks += whisker;
       // x label (outside clip)
-      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(st.name));
+      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(xg.names[i]));
     });
+    s += xGroupSVG(opts, f, xg, n, ts, mk);
     s += clipWrap(f, uid, marks);
     s += sigBrackets(sigs, sst);
     s += errLegend(f, errType, ts);
@@ -1248,14 +1308,15 @@ const Charts = (function (FigureSVG) {
     const barOf = (g, Y, off, i) => (ms ? (beside && !noBar && hasBar(ms[i]) ? errorBarShape(Y, ms[i].m, 0, true, 8, mw(mk.error, 1.3) / 2, off, [ms[i].lo, ms[i].hi]) : null)
       : beside && !noBar ? errorBarShape(Y, mean(g.values), errOf(g.values), true, 8, mw(mk.error, 1.3) / 2, off) : null);
     // compact layout: slots fit each point column and the category names
-    const sl = slantRoom(opts, groups.map((g) => g.name), ts.catSize, false, ts.family);
-    opts = slantHeight(opts, sl);
-    const margin = yMargin(opts, slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), scale, ts);   // raised brackets get room
+    const xg = xGroupOf(opts, groups.map((g) => g.name));
+    const sl = slantRoom(opts, xg.names, ts.catSize, false, ts.family);
+    opts = xGroupHeight(slantHeight(opts, sl), opts, xg, ts.catSize);
+    const margin = yMargin(opts, xGroupMargin(slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), opts, xg, ts.catSize), scale, ts);   // raised brackets get room
     const f0 = frame(Object.assign({}, opts, { margin })), upY = (v) => scale.frac(v) * f0.ph;
     const swarm = groups.map((g, i) => swarmSlot(g.values.map(upY),
       g.values.reduce((r, _, vi) => Math.max(r, markerRadius(mw(mk.point, 3.6), ptShape(opts, i, vi, (opts.markers && opts.markers[i]) || 'circle'), mw(mk.pointBorder, 0.8))), 0),
       barOf(g, upY, -Infinity, i)));
-    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : groups.map((g) => g.name), ts, swarm),
+    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : xg.names, ts, swarm),
       bottomRowPlot(f0.m, ts.hideKey ? '' : errLabel(errType), t, ts.noteSize, ts.family), titleRoom(opts.title, ts)), margin, sl, (fr) => groups.map((_, i) => fr.x0 + fr.pw / n * (i + 0.5)));
     const sc = withY(f, scale);
     const uid = ++_uid;
@@ -1293,8 +1354,9 @@ const Charts = (function (FigureSVG) {
         marks += `<line x1="${x - 8}" y1="${yhi}" x2="${x + 8}" y2="${yhi}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`;
         marks += `<line x1="${x - 8}" y1="${ylo}" x2="${x + 8}" y2="${ylo}" stroke="#1c2733" stroke-width="${mw(mk.error, 1.3)}"/>`;
       }
-      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(g.name));
+      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(xg.names[i]));
     });
+    s += xGroupSVG(opts, f, xg, n, ts, mk);
     s += clipWrap(f, uid, marks);
     s += sigBrackets(sigs, sst);
     s += errLegend(f, errType, ts);
@@ -1331,10 +1393,11 @@ const Charts = (function (FigureSVG) {
     groups.forEach((g) => tally(g.values, scale, t));
     const ts = textStyleOf(opts);
     const n = groups.length;
-    const sl = slantRoom(opts, groups.map((g) => g.name), ts.catSize, false, ts.family);
-    opts = slantHeight(opts, sl);
-    const margin = yMargin(opts, slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), scale, ts);   // raised brackets get room
-    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : groups.map((g) => g.name), ts),
+    const xg = xGroupOf(opts, groups.map((g) => g.name));
+    const sl = slantRoom(opts, xg.names, ts.catSize, false, ts.family);
+    opts = xGroupHeight(slantHeight(opts, sl), opts, xg, ts.catSize);
+    const margin = yMargin(opts, xGroupMargin(slantMargin(sigRoom(Object.assign({ top: 46 }, opts.margin), opts), sl), opts, xg, ts.catSize), scale, ts);   // raised brackets get room
+    const f = slantFrame((m) => columnFrame(opts, m, n, compactSlot(COL_SLOT, sl ? [] : xg.names, ts),
       bottomRowPlot(m, ts.hideKey ? '' : BOX_KEY, t, ts.noteSize, ts.family), titleRoom(opts.title, ts)), margin, sl, (fr) => groups.map((_, i) => fr.x0 + fr.pw / n * (i + 0.5)));
     const sc = withY(f, scale);
     const uid = ++_uid;
@@ -1368,8 +1431,9 @@ const Charts = (function (FigureSVG) {
         .map((k) => ({ v: g.values[k], id: g.ids && g.ids[k], y: sc.toY(g.values[k]), pref: 0, r: markerRadius(mw(mk.point, 3), 'circle', mw(mk.pointBorder, 1.2, 1.5)) }));
       const { xs: outX, faded } = clearOfLabels(outl, x, bw / 4, columnReach(slot, outl), null, boxes);
       outl.forEach((o, k) => { marks += `<circle class="box-outlier" cx="${(x + outX[k]).toFixed(2)}" cy="${o.y}" r="${mw(mk.point, 3)}" fill="none" stroke="${col}" stroke-width="${mw(mk.pointBorder, 1.2, 1.5)}"${faded[k] ? ` stroke-opacity="${SIG_FADE}" data-faded="1"` : ''} ${hoverAttrs(x + outX[k], o.y, pointTip(g.name, withId(o.id, [['Outlier', rawNum(o.v)]])))}/>`; });
-      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(g.name));
+      s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(xg.names[i]));
     });
+    s += xGroupSVG(opts, f, xg, n, ts, mk);
     s += clipWrap(f, uid, marks);
     s += sigBrackets(sigs, sst);
     if (!ts.hideKey) s += `<text x="${f.x1}" y="${f.H - 8}" text-anchor="end" font-size="${ts.noteSize}" fill="#8696a7">${esc(BOX_KEY)}</text>`;
@@ -1794,7 +1858,7 @@ const Charts = (function (FigureSVG) {
     img.src = url;
   }
 
-  return { SLANT_CHARTS, LEGEND_CHARTS, SWAP_CHARTS, ERRBAR_POINT_CHARTS, SIG_OFFSET_PT, sigPaths, FONT_FAMILIES, PALETTE, PALETTES, CB_FALLBACK, MARKERS, MARK_PT, MARK_FIELDS, MARK_USES, normalizeMarkStyle, FIG_WIDTH: FIG_W, paletteById, expandPalette, markerSVG, swarmOffsets, barChart, dotPlot, boxPlot, pairedPlot, xyPlot, survivalPlot, groupedBar, groupedLine, groupedAsDrawn, seriesColors, fromSpec, withPlotFrame, svgToPNG, MEDIAN_ERRORS, medianStat, medianCI95, percentileOf, boxSummary, niceTicks, sigStyleOf, textStyleOf, barOpacityOf, textWidth, SIG_FADE };
+  return { XGROUP_CHARTS, xGroupSpans, SLANT_CHARTS, LEGEND_CHARTS, SWAP_CHARTS, ERRBAR_POINT_CHARTS, SIG_OFFSET_PT, sigPaths, FONT_FAMILIES, PALETTE, PALETTES, CB_FALLBACK, MARKERS, MARK_PT, MARK_FIELDS, MARK_USES, normalizeMarkStyle, FIG_WIDTH: FIG_W, paletteById, expandPalette, markerSVG, swarmOffsets, barChart, dotPlot, boxPlot, pairedPlot, xyPlot, survivalPlot, groupedBar, groupedLine, groupedAsDrawn, seriesColors, fromSpec, withPlotFrame, svgToPNG, MEDIAN_ERRORS, medianStat, medianCI95, percentileOf, boxSummary, niceTicks, sigStyleOf, textStyleOf, barOpacityOf, textWidth, SIG_FADE };
 })(typeof FigureSVG !== 'undefined' ? FigureSVG : require('./figure-svg.js'));
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Charts;

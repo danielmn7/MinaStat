@@ -100,7 +100,7 @@ app.whenReady().then(async () => {
     [id.A, id.B, id.C, id.D].every((x) => typeof x === 'string' && x) && new Set([id.A, id.B, id.C, id.D]).size === 4 && id.Z === null);
   check('an analysis that names no column has no record, and a test of a two-column table records its two columns without gaining a pair',
     !('cols' in of(s, 'r7')) && J(of(s, 'r6').cols) === J({ pair: [ids(s, 't2').Before, ids(s, 't2').After] }) && !('pair' in of(s, 'r6').spec));
-  check('every spec is as it was saved', Object.keys(SPECS).every((k) => J(of(s, k).spec) === J(SPECS[k])) && s.v === 29);
+  check('every spec is as it was saved', Object.keys(SPECS).every((k) => J(of(s, k).spec) === J(SPECS[k])) && s.v === 30);
   check('and computes what it did: B vs C, C vs D, Dunnett against C, the two chosen comparisons',
     J(brackets(s, 'g1')) === J(['B vs C']) && near(graph(s, 'g1').spec.opts.sig[0].p, P.tBC) && J(brackets(s, 'g2')) === J(['C vs D']) && near(graph(s, 'g2').spec.opts.sig[0].p, P.mwCD) &&
     brackets(s, 'g3').length === 3 && brackets(s, 'g3').every((n) => n.split(' vs ').includes('C')) && J(brackets(s, 'g4').slice().sort()) === J(['A vs D', 'B vs C']) &&
@@ -235,7 +235,7 @@ app.whenReady().then(async () => {
 
   // ---- saved with the project ----
   const saved = await run('window.StatLab.getStateJSON()');
-  check('the records and the column ids are saved and come back unchanged', JSON.parse(saved).v === 29 && await run(`window.StatLab.loadStateJSON(${J(saved)})`) && await run('window.StatLab.getStateJSON()') === saved);
+  check('the records and the column ids are saved and come back unchanged', JSON.parse(saved).v === 30 && await run(`window.StatLab.loadStateJSON(${J(saved)})`) && await run('window.StatLab.getStateJSON()') === saved);
 
   check('no page errors', errors.length === 0);
   console.log(pass + ' analysis column checks passed');

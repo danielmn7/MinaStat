@@ -401,7 +401,7 @@ app.whenReady().then(async () => {
   const label = (selector, value) => run(`(document.querySelector(${J(selector + ' option[value="' + value + '"]')}) || {}).textContent || null`);
   const textOf = (selector) => run(`(document.querySelector(${J(selector)}) || {}).textContent || ''`);
   const HOLM_HINT = 'The step-down Holm method with Bonferroni’s formula at each step: what R’s p.adjust(method = "holm") reports. Holm-Šídák uses the same steps and is never less powerful.';
-  const v23 = require('vm').runInNewContext(fs.readFileSync(path.join(root, 'js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 23;') + '\nProjectMigrations', {});
+  const v23 = require('vm').runInNewContext(fs.readFileSync(path.join(root, 'js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 23;') + '\nProjectMigrations', {});
   const byResult = (st, r) => st.graphs.find((g) => g.resultId === r.id);
 
   await fixture('column', names, colRows);
@@ -465,7 +465,7 @@ app.whenReady().then(async () => {
     !!mwRes && mwRes.name === 'Kruskal-Wallis · Mann-Whitney comparisons, Holm-Bonferroni');
   // Save → reopen, then a data edit: numbers recomputed, the choice kept.
   const savedMw = await state();
-  ok('the project is saved at version 29, and a version-23 MinaStat opens it only as an unsaved copy', savedMw.v === 29 && v23.CURRENT === 23 && v23.migrate(savedMw).newer === true);
+  ok('the project is saved at version 30, and a version-23 MinaStat opens it only as an unsaved copy', savedMw.v === 30 && v23.CURRENT === 23 && v23.migrate(savedMw).newer === true);
   await load(savedMw);
   s = await state();
   const reMw = s.results.find((r) => mwRes && r.id === mwRes.id);

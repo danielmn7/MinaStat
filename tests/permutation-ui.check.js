@@ -174,7 +174,7 @@ app.whenReady().then(async () => {
   ok('and the permutation comparisons', aGraph.spec.opts.sig.every((b, k) => near(b.p, T.permPosthoc(editedGroups, 'holm-sidak', { pairs: planned }).comparisons[k].p)));
 
   // --- Save and reopen ---
-  ok('the project is saved at version 29', s.v === 29);
+  ok('the project is saved at version 30', s.v === 30);
   await run(`window.StatLab.loadStateJSON(${J(J(s))})`);
   const reopened = await state();
   ok('the permutation analyses and their brackets survive save and reopen', J(reopened.results.map((r) => r.spec)) === J(s.results.map((r) => r.spec)) &&

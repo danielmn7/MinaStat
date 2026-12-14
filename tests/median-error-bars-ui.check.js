@@ -1,4 +1,4 @@
-// The median error-bar choices in the real renderer (project version 29): the Error bars control lists
+// The median error-bar choices in the real renderer (project version 30): the Error bars control lists
 // Median with interquartile range, Median with range, Median with 95% CI and Median only on column and
 // grouped graphs; a choice is stored, redraws the graph with its key (and, for a group too small for a
 // 95% CI, the notice), carries over a chart-type switch, and survives save and reopen. The drawn
@@ -114,7 +114,7 @@ app.whenReady().then(async () => {
 
   // --- save and reopen ---
   const s = await state();
-  ok('the project is saved at version 29', s.v === 29);
+  ok('the project is saved at version 30', s.v === 30);
   await run(`window.StatLab.loadStateJSON(${J(J(s))})`);
   const reopened = await state();
   ok('the median choices survive save and reopen', J(reopened.graphs.map((g) => [g.id, g.spec.chartType, g.spec.opts.errorType])) ===

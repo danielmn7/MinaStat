@@ -384,6 +384,10 @@ with the ribbon's *Compact column spacing* toggle). Customize colors, titles, ax
 spacing** — tighten or spread the columns to fine-tune the gap between categories —
 and the **font size and bold weight of titles and axis labels** (tick numbers scale
 along but stay smaller so they never crowd the plot), then export to **SVG** or **PNG**.
+Bar, column scatter and box graphs can add a **second row of x-axis labels** under the
+group names (*Axis labels and scale → X-axis group labels*): neighbouring groups with
+the same label join under one line or bracket, and the names under a label can be
+shortened on the graph ("Vehicle" under "WT" instead of "WT Vehicle"). Project version 30.
 
 ### Saving
 In the desktop app, projects save as one **`.statlab` file** that holds the whole

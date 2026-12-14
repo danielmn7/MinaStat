@@ -232,7 +232,7 @@ async function groupedChecks() {
   await click('#combine-update-here');
   s = await state();
   equal('Update this table brings in the current values and replaces the edit', [tableOf(s, pooledId).rows[0].slice(0, 6), tableOf(s, pooledId).rows[1][1], await banner()], [['9', '11', '12', '30', '31', '20'], '44', null]);
-  ok('R17: the project is saved at version 29 with the record, and reopens with it', s.v === 29 && await load(s) && J(recOf(tableOf(await state(), pooledId))) === J(recOf(tableOf(s, pooledId))) && recOf(tableOf(s, pooledId)).sources[0].type === 'grouped');
+  ok('R17: the project is saved at version 30 with the record, and reopens with it', s.v === 30 && await load(s) && J(recOf(tableOf(await state(), pooledId))) === J(recOf(tableOf(s, pooledId))) && recOf(tableOf(s, pooledId)).sources[0].type === 'grouped');
 }
 
 async function exercise() {
@@ -426,7 +426,7 @@ async function exercise() {
   await open('data', groupedId); await click('#content #combined-update');
   s = await state();
   ok('a table that was not edited by hand is updated without asking', tableOf(s, groupedId).rows[0][0] === '2.5' && await run("document.querySelector('#modal-combine-update').hidden") && (await banner()) === null);
-  ok('the project is saved at version 29 with the records, and reopens with them', s.v === 29 && await load(s) && J((await state()).tables.map((t) => t.combinedFrom || null)) === J(s.tables.map((t) => t.combinedFrom || null)) &&
+  ok('the project is saved at version 30 with the records, and reopens with them', s.v === 30 && await load(s) && J((await state()).tables.map((t) => t.combinedFrom || null)) === J(s.tables.map((t) => t.combinedFrom || null)) &&
     (await combinedIds()).length === 3 && J(await badges(groupedId)) === J(['combined']));
   const gone = JSON.parse(J(s)); gone.tables = gone.tables.filter((t) => t.id !== 't2'); gone.graphs = gone.graphs.filter((g) => g.tableId !== 't2');
   gone.figures[0].panels = gone.figures[0].panels.filter((p) => p.graphId !== 'g2');

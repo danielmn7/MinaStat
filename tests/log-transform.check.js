@@ -1,5 +1,5 @@
 // Log transform (js/log-transform.js): a table holding the logarithm of each value of another table,
-// which it follows (project version 29). Decision: .hermes/verification/task1-log-transform/log-transform-decision.md
+// which it follows (project version 30). Decision: .hermes/verification/task1-log-transform/log-transform-decision.md
 // Run with: npm run test
 const assert = require('assert');
 const D = require('../js/data.js');

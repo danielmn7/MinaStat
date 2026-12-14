@@ -104,7 +104,7 @@
   // Data edits must invalidate every graph/result derived from the edited table.
   // Visual controls are intentionally preserved while data-derived fields (means,
   // curves, regression and significance values) are rebuilt from the source table.
-  const LINKED_VISUAL_OPTIONS = ['title', 'xLabel', 'yLabel', 'percent', 'atRisk', 'showCI', 'showPoints', 'errorType', 'colors', 'paletteId', 'barBorder', 'barOpacity', 'markStyle', 'barWidth', 'compactSpacing', 'markers', 'marker', 'pointColor', 'pointMarkers', 'fontStyle', 'sigStyle', 'legendPosition', 'showLegend', 'yAxis', 'xAxis', 'xLabelAngle', 'pointsBesideErrorBar', 'swapFactors'];
+  const LINKED_VISUAL_OPTIONS = ['xGroupLabels', 'xGroupLine', 'xGroupShorten', 'title', 'xLabel', 'yLabel', 'percent', 'atRisk', 'showCI', 'showPoints', 'errorType', 'colors', 'paletteId', 'barBorder', 'barOpacity', 'markStyle', 'barWidth', 'compactSpacing', 'markers', 'marker', 'pointColor', 'pointMarkers', 'fontStyle', 'sigStyle', 'legendPosition', 'showLegend', 'yAxis', 'xAxis', 'xLabelAngle', 'pointsBesideErrorBar', 'swapFactors'];
   // The chart types a graph can switch to, with their ribbon names. The Analysis ribbon
   // (renderGraphView) builds its chart-type buttons from this list.
   function chartTypesFor(spec) {
@@ -4811,6 +4811,15 @@
       const reset = document.getElementById('graph-sig-reset');
       if (reset) reset.disabled = !(all || (o.sig || []).some((b) => b.offsetPt));
     }
+    // A click on a second-row x-axis label opens Axis labels and scale at that label's first box.
+    canvas.addEventListener('click', (e) => {
+      const label = e.target.closest && e.target.closest('.x-group-label');
+      const panel = label && document.getElementById('graph-axes');
+      if (!panel) return;
+      if (!panel.matches(':popover-open')) panel.showPopover();
+      const input = document.getElementById('graph-xgroup-' + label.getAttribute('data-xgroup'));
+      if (input) { input.focus(); input.select(); }
+    });
     canvas.addEventListener('click', (e) => {
       const hit = e.target.closest && e.target.closest('.sig-hit');
       if (hit) { sigPick = { graphId: graph.id, ks: [+hit.getAttribute('data-sig')] }; draw(); return; }
@@ -4843,7 +4852,54 @@
       if (Array.isArray(o.markers)) o.markers = moveMarkers(o.markers, idx);
       if (o.pointMarkers) o.pointMarkers = remapPointGroups(o.pointMarkers, inv);
       if (o.sig) o.sig = o.sig.map((s) => Object.assign({}, s, { i: inv[s.i], j: inv[s.j] }));
+      // a second-row label goes with its group
+      if (Array.isArray(o.xGroupLabels)) o.xGroupLabels = idx.map((oi) => (typeof o.xGroupLabels[oi] === 'string' ? o.xGroupLabels[oi] : ''));
       refresh();
+    }
+    // ---- second row of x-axis labels (opts.xGroupLabels, project version 30;
+    // .hermes/verification/x-group-labels/decision.md). One box per group, in drawn order;
+    // neighbours with the same text join under one line (Charts.xGroupSpans). No text in any box
+    // removes the key, so the graph draws exactly as before.
+    function xGroupControls() {
+      const names = graph.spec.groups.map((g) => String(g.name));
+      const labels = () => names.map((_, i) => (Array.isArray(o.xGroupLabels) && typeof o.xGroupLabels[i] === 'string' ? o.xGroupLabels[i] : ''));
+      const store = (list) => { if (list.some((t) => t.trim())) o.xGroupLabels = list; else delete o.xGroupLabels; };
+      const box = el('div', { class: 'ctrl-group xgroup-section', id: 'graph-xgroup' },
+        el('label', { for: 'graph-xgroup-0' }, 'X-axis group labels'),
+        el('div', { class: 'ctrl-note' }, 'A second row under the group names. Give neighbouring groups the same label to join them under one line; leave a box empty for no label.'));
+      const grid = el('div', { class: 'xgroup-rows' }), joins = [], inputs = [];
+      names.forEach((name, i) => {
+        const join = el('span', { class: 'xgroup-join', 'aria-hidden': 'true' });
+        const input = el('input', { type: 'text', id: 'graph-xgroup-' + i, 'aria-label': 'Group label for ' + name, placeholder: '—', value: labels()[i],
+          oninput: (e) => { const list = labels(); list[i] = e.target.value; store(list); sync(); rerender(); } });
+        joins.push(join); inputs.push(input);
+        grid.append(el('span', { class: 'xgroup-name', 'data-ui-tip': name }, name), join, input);
+      });
+      const setAll = (list) => { store(list); inputs.forEach((n, i) => { n.value = labels()[i]; }); sync(); rerender(); };
+      const fill = el('button', { class: 'btn btn-sm', type: 'button', id: 'graph-xgroup-fill',
+        'data-ui-tip': 'Fill from first word: each box gets the first word of its group’s name (“WT Vehicle” → “WT”); one-word names stay empty.',
+        onclick: () => setAll(names.map((n) => (/\s/.test(n.trim()) ? n.trim().split(/\s+/)[0] : ''))) }, 'Fill from first word');
+      const clear = el('button', { class: 'btn btn-sm', type: 'button', id: 'graph-xgroup-clear',
+        'data-ui-tip': 'Clear: empty every box, so the graph has no second row.', onclick: () => setAll(names.map(() => '')) }, 'Clear');
+      const line = el('select', { id: 'graph-xgroup-line', onchange: (e) => { if (e.target.value === 'line') delete o.xGroupLine; else o.xGroupLine = e.target.value; rerender(); } },
+        ...[['line', 'Line'], ['bracket', 'Bracket (ends turn up)'], ['none', 'None (text only)']].map(([v, t]) => el('option', { value: v, selected: (o.xGroupLine === 'bracket' || o.xGroupLine === 'none' ? o.xGroupLine : 'line') === v }, t)));
+      const shorten = checkbox('Shorten names under a label', o.xGroupShorten === true, (v) => { if (v) o.xGroupShorten = true; else delete o.xGroupShorten; rerender(); });
+      const shortenInput = shorten.querySelector('input'); shortenInput.id = 'graph-xgroup-shorten';
+      shorten.dataset.uiTip = 'Shorten names: a group under a label shows its name without the label’s words (“Vehicle”, not “WT Vehicle”), on this graph only. The table keeps the full names.';
+      // The bar beside the boxes marks groups that join under one label; the line and shorten
+      // settings apply only once a label is set.
+      function sync() {
+        const spans = Charts.xGroupSpans({ xGroupLabels: labels() }, names.length);
+        joins.forEach((j) => { j.className = 'xgroup-join'; j.removeAttribute('data-span'); });
+        spans.forEach((sp, k) => { if (sp.to > sp.from) for (let i = sp.from; i <= sp.to; i++) {
+          joins[i].classList.add(i === sp.from ? 'is-top' : i === sp.to ? 'is-bot' : 'is-mid', k % 2 ? 'is-alt' : 'is-first');
+          joins[i].setAttribute('data-span', String(k));
+        } });
+        line.disabled = shortenInput.disabled = !spans.length;
+      }
+      box.append(grid, el('div', { class: 'xgroup-actions' }, fill, clear), ctrlGroup('Line under each label', line), shorten);
+      sync();
+      return box;
     }
     function reorderRows(from, to) {
       const idx = moveOrder(graph.spec.rowNames.length, from, to), inv = []; idx.forEach((oi, np) => (inv[oi] = np));
@@ -4940,6 +4996,7 @@
     // x² / x₂ wrap the selected words in ^{…} / _{…}: drawn as superscript / subscript (Charts richLabel)
     controls.append(ctrlGroup('Y-axis label', Symbols.withScriptButtons(el('input', { id: 'graph-y-label', type: 'text', value: o.yLabel || '', oninput: (e) => { o.yLabel = e.target.value; rerender(); } }))));
     if (o.yAxis) controls.append(axisScaleControls('Y', o.yAxis, { log: true, rerender }));
+    if (Charts.XGROUP_CHARTS.includes(ct) && Array.isArray(graph.spec.groups) && graph.spec.groups.length) controls.append(xGroupControls());
     if (ct === 'xy' || ct === 'survival') controls.append(ctrlGroup('X-axis label', Symbols.withScriptButtons(el('input', { id: 'graph-x-label', type: 'text', value: o.xLabel || '', oninput: (e) => { o.xLabel = e.target.value; rerender(); } }))));
     if (o.xAxis) controls.append(axisScaleControls('X', o.xAxis, { log: ct === 'xy', rerender }));
     destination = sections.text;

@@ -446,7 +446,7 @@ app.whenReady().then(async () => {
     (await subLabels()).filter((l) => l.startsWith('✓ ')).join() === '✓ t test: Control vs High,✓ t test: Low vs High');
   await closeMenu();
   const savedSeveral = await run('window.StatLab.getStateJSON()'), project = JSON.parse(savedSeveral);
-  check('the project is saved at version 29 with the tests that share the graph, and reopens with them', project.v === 29 && J(project.graphs.find((x) => x.id === 'g1').alsoResultIds) === J([tTest.id]) &&
+  check('the project is saved at version 30 with the tests that share the graph, and reopens with them', project.v === 30 && J(project.graphs.find((x) => x.id === 'g1').alsoResultIds) === J([tTest.id]) &&
     project.graphs.filter((x) => 'alsoResultIds' in x).length === 1 && await run(`window.StatLab.loadStateJSON(${J(savedSeveral)})`) && await run('window.StatLab.getStateJSON()') === savedSeveral);
   await click(GRAPH_ROW('g1'), 'right');
   await until(`!!document.querySelector('#ctx-menu')`, 'the sidebar menu of the graph');

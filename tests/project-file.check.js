@@ -119,23 +119,23 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   const v1 = { counter: 2, tables: [{ id: 't1' }], results: [], graphs: [] };
   const m1 = Migrations.migrate(v1);
   ok('a version-1 project (no "v") migrates to the current version and keeps its data',
-    Migrations.CURRENT === 29 && m1.project.v === 29 && m1.newer === false && m1.from === 1 && m1.project.tables === v1.tables &&
+    Migrations.CURRENT === 30 && m1.project.v === 30 && m1.newer === false && m1.from === 1 && m1.project.tables === v1.tables &&
     Array.isArray(m1.project.figures) && Array.isArray(m1.project.assets) && !('v' in v1));
   const m2 = Migrations.migrate(project);
   ok('a version-2 project advances without changing its data',
-    m2.project.v === 29 && m2.from === 2 && !m2.newer && project.v === 2 && m2.project.assets === project.assets && m2.project.tables === project.tables);
+    m2.project.v === 30 && m2.from === 2 && !m2.newer && project.v === 2 && m2.project.assets === project.assets && m2.project.tables === project.tables);
   // Versions 3 to 9, 12 to 14 and 17 added optional fields to records that are carried exactly as
   // saved: each step keeps the very same lists, and each older MinaStat sees what this version writes
   // as newer, so it opens it only as an unsaved copy and can drop nothing from it.
   const migrationsSource = fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8');
-  const buildAt = (n) => require('vm').runInNewContext(migrationsSource.replace('const CURRENT = 29;', `const CURRENT = ${n};`) + '\nProjectMigrations', {});
+  const buildAt = (n) => require('vm').runInNewContext(migrationsSource.replace('const CURRENT = 30;', `const CURRENT = ${n};`) + '\nProjectMigrations', {});
   for (const from of [2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 16]) {
     const carried = { v: from, tables: [{ id: 't1' }], results: [], graphs: [{ id: 'g1', tableId: 't1', spec: { chartType: 'bar', opts: {} }, extra: [1, { two: 2 }] }],
       figures: [{ id: 'f_1', name: 'Figure 1', anyField: { nested: [1, 2, { three: 3 }] }, panels: [{ id: 'p1', kind: 'graph', graphId: 'g1', anything: true }] }],
       assets: [{ id: 'a'.repeat(64), format: 'png', name: 'x.png', more: { kept: true } }] };
     const text = JSON.stringify(carried), m = Migrations.migrate(carried);
     ok(`a version-${from} project advances to the current version with the very same figure, graph and image records`,
-      m.project.v === 29 && m.from === from && !m.newer && m.project.figures === carried.figures && m.project.graphs === carried.graphs &&
+      m.project.v === 30 && m.from === from && !m.newer && m.project.figures === carried.figures && m.project.graphs === carried.graphs &&
       m.project.assets === carried.assets && m.project.tables === carried.tables && JSON.stringify(carried) === text);
     const older = buildAt(from);
     ok(`a version-${from} MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy`,
@@ -146,8 +146,8 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   const rowTests = { v: 9, tables: [], results: [{ id: 'r1', tableId: 't1', kind: 'multi-t', name: 'Multiple t tests', spec: { kind: 'multi-t', test: 'welch', correction: 'holm-sidak', comparisons: [[0, 0, 1]] } }] };
   const rowTestsBytes = JSON.stringify(rowTests), m10 = Migrations.migrate(rowTests);
   ok('a version-9 project advances to the current version with its results untouched',
-    m10.project.v === 29 && m10.from === 9 && !m10.newer && m10.project.results === rowTests.results && JSON.stringify(rowTests) === rowTestsBytes);
-  const v9Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 9;') + '\nProjectMigrations', {});
+    m10.project.v === 30 && m10.from === 9 && !m10.newer && m10.project.results === rowTests.results && JSON.stringify(rowTests) === rowTestsBytes);
+  const v9Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 9;') + '\nProjectMigrations', {});
   ok('a version-9 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and never shows a multiple-t-tests result as an error',
     v9Build.CURRENT === 9 && v9Build.migrate(m10.project).newer === true && v9Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v9Build.migrate(rowTests).newer === false);
   // Version 11: the navigator may hold tables filed under a figure (navigator.plans) and
@@ -155,9 +155,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   const planned = { v: 10, tables: [{ id: 't1' }], figures: [{ id: 'f_1', name: 'Figure 1', panels: [] }], navigator: { collapsed: ['data:t1'] } };
   const plannedBytes = JSON.stringify(planned), m11 = Migrations.migrate(planned);
   ok('a version-10 project advances to the current version with its navigator, tables and figures untouched',
-    m11.project.v === 29 && m11.from === 10 && !m11.newer && m11.project.navigator === planned.navigator && m11.project.figures === planned.figures &&
+    m11.project.v === 30 && m11.from === 10 && !m11.newer && m11.project.navigator === planned.navigator && m11.project.figures === planned.figures &&
     m11.project.tables === planned.tables && JSON.stringify(planned) === plannedBytes);
-  const v10Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 10;') + '\nProjectMigrations', {});
+  const v10Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 10;') + '\nProjectMigrations', {});
   ok('a version-10 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop a filed table',
     v10Build.CURRENT === 10 && v10Build.migrate(m11.project).newer === true && v10Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v10Build.migrate(planned).newer === false);
   // Version 15: a table may record the outlier removed to make it (tables[].outlierRemoval); a
@@ -167,9 +167,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     figures: [{ id: 'f_1', name: 'Figure 1', panels: [{ id: 'p1', kind: 'graph', graphId: 'g1' }] }] };
   const cleanedBytes = JSON.stringify(cleaned), m15 = Migrations.migrate(cleaned);
   ok('a version-14 project advances to the current version with its tables, figures and graphs untouched',
-    Migrations.CURRENT === 29 && m15.project.v === 29 && m15.from === 14 && !m15.newer && m15.project.tables === cleaned.tables && m15.project.figures === cleaned.figures &&
+    Migrations.CURRENT === 30 && m15.project.v === 30 && m15.from === 14 && !m15.newer && m15.project.tables === cleaned.tables && m15.project.figures === cleaned.figures &&
     m15.project.graphs === cleaned.graphs && JSON.stringify(cleaned) === cleanedBytes);
-  const v14Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 14;') + '\nProjectMigrations', {});
+  const v14Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 14;') + '\nProjectMigrations', {});
   ok('a version-14 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop an outlier-removal record',
     v14Build.CURRENT === 14 && v14Build.migrate(m15.project).newer === true && v14Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v14Build.migrate(cleaned).newer === false);
   // The table record is read field by field (js/data.js fromJSON): a well-formed one is kept as
@@ -187,9 +187,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   const slanted = { v: 15, tables: [{ id: 't1' }], graphs: [{ id: 'g1', spec: { chartType: 'bar', groups: [], opts: { xLabelAngle: 45 } } }], figures: [] };
   const slantedBytes = JSON.stringify(slanted), m16 = Migrations.migrate(slanted);
   ok('a version-15 project advances to the current version with its graphs, figures and tables untouched',
-    Migrations.CURRENT === 29 && m16.project.v === 29 && m16.from === 15 && !m16.newer && m16.project.graphs === slanted.graphs && m16.project.figures === slanted.figures &&
+    Migrations.CURRENT === 30 && m16.project.v === 30 && m16.from === 15 && !m16.newer && m16.project.graphs === slanted.graphs && m16.project.figures === slanted.figures &&
     m16.project.tables === slanted.tables && JSON.stringify(slanted) === slantedBytes);
-  const v15Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 15;') + '\nProjectMigrations', {});
+  const v15Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 15;') + '\nProjectMigrations', {});
   ok('a version-15 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop slanted x-axis labels',
     v15Build.CURRENT === 15 && v15Build.migrate(m16.project).newer === true && v15Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v15Build.migrate(slanted).newer === false);
   // Version 18: a graph's legend hidden (graphs[].spec.opts.showLegend); a version-17 MinaStat
@@ -197,9 +197,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   const keyless = { v: 17, tables: [{ id: 't1' }], graphs: [{ id: 'g1', spec: { chartType: 'grouped', opts: { showLegend: false } } }], figures: [] };
   const keylessBytes = JSON.stringify(keyless), m18 = Migrations.migrate(keyless);
   ok('a version-17 project advances to the current version with its graphs and figures untouched',
-    Migrations.CURRENT === 29 && m18.project.v === 29 && m18.from === 17 && !m18.newer && m18.project.figures === keyless.figures &&
+    Migrations.CURRENT === 30 && m18.project.v === 30 && m18.from === 17 && !m18.newer && m18.project.figures === keyless.figures &&
     m18.project.graphs === keyless.graphs && JSON.stringify(keyless) === keylessBytes);
-  const v17Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 17;') + '\nProjectMigrations', {});
+  const v17Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 17;') + '\nProjectMigrations', {});
   ok('a version-17 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop a hidden legend',
     v17Build.CURRENT === 17 && v17Build.migrate(m18.project).newer === true && v17Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v17Build.migrate(keyless).newer === false);
   // Version 19: a two-group test may name the two columns it compares in a wider table
@@ -208,9 +208,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     spec: { kind: 'mannwhitney', alternative: 'two-sided', pair: [1, 2] } }] };
   const pairedBytes = JSON.stringify(paired), m19 = Migrations.migrate(paired);
   ok('a version-18 project advances to the current version with its results untouched',
-    Migrations.CURRENT === 29 && m19.project.v === 29 && m19.from === 18 && !m19.newer && m19.project.results === paired.results &&
+    Migrations.CURRENT === 30 && m19.project.v === 30 && m19.from === 18 && !m19.newer && m19.project.results === paired.results &&
     m19.project.tables === paired.tables && JSON.stringify(paired) === pairedBytes);
-  const v18Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 18;') + '\nProjectMigrations', {});
+  const v18Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 18;') + '\nProjectMigrations', {});
   ok('a version-18 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot save a chosen pair over the file',
     v18Build.CURRENT === 18 && v18Build.migrate(m19.project).newer === true && v18Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v18Build.migrate(paired).newer === false);
   // Version 20: a table made by Combine data records the tables it came from (tables[].combinedFrom);
@@ -218,9 +218,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   const combinedTables = { v: 19, tables: [{ id: 't1', type: 'column', name: 'A', columns: [{ name: 'X', role: 'group' }], rows: [['1']] }], results: [], graphs: [] };
   const combinedBytes = JSON.stringify(combinedTables), m20 = Migrations.migrate(combinedTables);
   ok('a version-19 project advances to the current version with its tables untouched',
-    Migrations.CURRENT === 29 && m20.project.v === 29 && m20.from === 19 && !m20.newer && m20.project.tables === combinedTables.tables &&
+    Migrations.CURRENT === 30 && m20.project.v === 30 && m20.from === 19 && !m20.newer && m20.project.tables === combinedTables.tables &&
     m20.project.results === combinedTables.results && JSON.stringify(combinedTables) === combinedBytes);
-  const v19Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 19;') + '\nProjectMigrations', {});
+  const v19Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 19;') + '\nProjectMigrations', {});
   ok('a version-19 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop the record of a combined table',
     v19Build.CURRENT === 19 && v19Build.migrate(m20.project).newer === true && v19Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v19Build.migrate(combinedTables).newer === false);
   // Version 21: data points beside the error bar (graphs[].spec.opts.pointsBesideErrorBar); a
@@ -228,9 +228,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   const besideV20 = { v: 20, tables: [{ id: 't1' }], graphs: [{ id: 'g1', tableId: 't1', spec: { chartType: 'bar', groups: [], opts: { showPoints: true } } }], figures: [] };
   const besideBytes = JSON.stringify(besideV20), m21 = Migrations.migrate(besideV20);
   ok('a version-20 project advances to the current version with its graphs and figures untouched',
-    Migrations.CURRENT === 29 && m21.project.v === 29 && m21.from === 20 && !m21.newer && m21.project.graphs === besideV20.graphs &&
+    Migrations.CURRENT === 30 && m21.project.v === 30 && m21.from === 20 && !m21.newer && m21.project.graphs === besideV20.graphs &&
     m21.project.figures === besideV20.figures && JSON.stringify(besideV20) === besideBytes);
-  const v20Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 20;') + '\nProjectMigrations', {});
+  const v20Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 20;') + '\nProjectMigrations', {});
   ok('a version-20 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot lose a graph\'s point placement',
     v20Build.CURRENT === 20 && v20Build.migrate(m21.project).newer === true && v20Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v20Build.migrate(besideV20).newer === false);
   // Version 22: a graph that shows several analyses, the tests of one pair of columns each that share
@@ -239,9 +239,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     graphs: [{ id: 'g1', tableId: 't1', resultId: 'r1', spec: { chartType: 'bar', groups: [], opts: {} } }] };
   const sharedBytes = JSON.stringify(sharedV21), m22 = Migrations.migrate(sharedV21);
   ok('a version-21 project advances to the current version with its graphs and results untouched',
-    Migrations.CURRENT === 29 && m22.project.v === 29 && m22.from === 21 && !m22.newer && m22.project.graphs === sharedV21.graphs &&
+    Migrations.CURRENT === 30 && m22.project.v === 30 && m22.from === 21 && !m22.newer && m22.project.graphs === sharedV21.graphs &&
     m22.project.results === sharedV21.results && JSON.stringify(sharedV21) === sharedBytes);
-  const v21Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 21;') + '\nProjectMigrations', {});
+  const v21Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 21;') + '\nProjectMigrations', {});
   ok('a version-21 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop the tests that share a graph',
     v21Build.CURRENT === 21 && v21Build.migrate(m22.project).newer === true && v21Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v21Build.migrate(sharedV21).newer === false);
   // Version 23: permutation tests, new analysis kinds (and new tests within multiple t tests); a
@@ -250,9 +250,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     graphs: [{ id: 'g1', tableId: 't1', resultId: 'r1', spec: { chartType: 'bar', groups: [], opts: {} } }] };
   const permBytes = JSON.stringify(permV22), m23 = Migrations.migrate(permV22);
   ok('a version-22 project advances to the current version with its results and graphs untouched',
-    Migrations.CURRENT === 29 && m23.project.v === 29 && m23.from === 22 && !m23.newer && m23.project.results === permV22.results &&
+    Migrations.CURRENT === 30 && m23.project.v === 30 && m23.from === 22 && !m23.newer && m23.project.results === permV22.results &&
     m23.project.graphs === permV22.graphs && JSON.stringify(permV22) === permBytes);
-  const v22Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 22;') + '\nProjectMigrations', {});
+  const v22Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 22;') + '\nProjectMigrations', {});
   ok('a version-22 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot show a permutation test as an error',
     v22Build.CURRENT === 22 && v22Build.migrate(m23.project).newer === true && v22Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v22Build.migrate(permV22).newer === false);
   // Version 24: the Holm-Bonferroni correction ('holm') and per-pair rank comparisons (spec.pairtest); a
@@ -261,9 +261,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     graphs: [{ id: 'g1', tableId: 't1', resultId: 'r1', spec: { chartType: 'dot', groups: [], opts: {} } }] };
   const holmBytes = JSON.stringify(holmV23), m24 = Migrations.migrate(holmV23);
   ok('a version-23 project advances to the current version with its results and graphs untouched',
-    Migrations.CURRENT === 29 && m24.project.v === 29 && m24.from === 23 && !m24.newer && m24.project.results === holmV23.results &&
+    Migrations.CURRENT === 30 && m24.project.v === 30 && m24.from === 23 && !m24.newer && m24.project.results === holmV23.results &&
     m24.project.graphs === holmV23.graphs && JSON.stringify(holmV23) === holmBytes);
-  const v23Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 23;') + '\nProjectMigrations', {});
+  const v23Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 23;') + '\nProjectMigrations', {});
   const holmV24 = Object.assign({}, m24.project, { results: [{ id: 'r1', tableId: 't1', kind: 'kruskal', spec: { kind: 'kruskal', posthoc: 'holm', pairtest: 'mannwhitney' }, graphId: 'g1' }] });
   ok('a version-23 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot compute Holm-Bonferroni or per-pair comparisons as something else',
     v23Build.CURRENT === 23 && v23Build.migrate(holmV24).newer === true && v23Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v23Build.migrate(holmV23).newer === false);
@@ -273,9 +273,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     results: [], graphs: [] };
   const groupedBytes = JSON.stringify(groupedV24), m25 = Migrations.migrate(groupedV24);
   ok('a version-24 project advances to the current version with its tables untouched',
-    Migrations.CURRENT === 29 && m25.project.v === 29 && m25.from === 24 && !m25.newer && m25.project.tables === groupedV24.tables &&
+    Migrations.CURRENT === 30 && m25.project.v === 30 && m25.from === 24 && !m25.newer && m25.project.tables === groupedV24.tables &&
     m25.project.results === groupedV24.results && JSON.stringify(groupedV24) === groupedBytes);
-  const v24Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 24;') + '\nProjectMigrations', {});
+  const v24Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 24;') + '\nProjectMigrations', {});
   const gsrc = (id, name, g) => ({ tableId: id, name, type: 'grouped', groupNames: g, rowTitles: ['Pre', 'Post'], nsub: 1, rows: [['1', '2'], ['3', '4']] });
   const combinedV25 = Object.assign({}, m25.project, { tables: m25.project.tables.concat([{ id: 'c1', type: 'grouped', name: 'Combined', groupNames: ['WT', 'KO', 'KO 2'], nsub: 1,
     rowTitles: ['Pre', 'Post'], rows: [['1', '2', '2'], ['3', '4', '4']], combinedFrom: { sources: [gsrc('t1', 'Exp 1', ['WT', 'KO']), gsrc('t2', 'Exp 2', ['WT', 'KO 2'])],
@@ -288,9 +288,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     graphs: [{ id: 'g1', tableId: 't1', resultId: 'r1', spec: { chartType: 'dot', groups: [], opts: {} } }] };
   const welchBytes = JSON.stringify(welchV25), m26 = Migrations.migrate(welchV25);
   ok('a version-25 project advances to the current version with its tables, results and graphs untouched',
-    Migrations.CURRENT === 29 && m26.project.v === 29 && m26.from === 25 && !m26.newer && m26.project.tables === welchV25.tables &&
+    Migrations.CURRENT === 30 && m26.project.v === 30 && m26.from === 25 && !m26.newer && m26.project.tables === welchV25.tables &&
     m26.project.results === welchV25.results && m26.project.graphs === welchV25.graphs && JSON.stringify(welchV25) === welchBytes);
-  const v25Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 25;') + '\nProjectMigrations', {});
+  const v25Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 25;') + '\nProjectMigrations', {});
   const welchV26 = Object.assign({}, m26.project, { results: [{ id: 'r1', tableId: 't1', kind: 'anova', spec: { kind: 'anova', posthoc: 'dunnett-t3', equalSD: false }, graphId: 'g1' }] });
   ok('a version-25 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot compute a Welch’s ANOVA as an ordinary one',
     v25Build.CURRENT === 25 && v25Build.migrate(welchV26).newer === true && v25Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v25Build.migrate(welchV25).newer === false);
@@ -302,9 +302,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     graphs: [{ id: 'g1', tableId: 't1', resultId: 'r1', spec: { chartType: 'bar', groups: [], opts: { errorType: 'sem' } } }] };
   const plainBytes = JSON.stringify(plainV26), m27 = Migrations.migrate(plainV26);
   ok('a version-26 project advances to the current version with its results and graphs untouched',
-    Migrations.CURRENT === 29 && m27.project.v === 29 && m27.from === 26 && !m27.newer && m27.project.results === plainV26.results &&
+    Migrations.CURRENT === 30 && m27.project.v === 30 && m27.from === 26 && !m27.newer && m27.project.results === plainV26.results &&
     m27.project.graphs === plainV26.graphs && JSON.stringify(plainV26) === plainBytes);
-  const v26Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 26;') + '\nProjectMigrations', {});
+  const v26Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 26;') + '\nProjectMigrations', {});
   const lognormalV27 = Object.assign({}, m27.project, { results: [{ id: 'r1', tableId: 't1', kind: 'unpaired-t', spec: { kind: 'unpaired-t', welch: true, lognormal: true }, graphId: 'g1' },
     { id: 'r2', tableId: 't1', kind: 'normality', spec: { kind: 'normality', distribution: 'both' } }],
     graphs: [{ id: 'g1', tableId: 't1', resultId: 'r1', spec: { chartType: 'dot', groups: [], opts: { errorType: 'geomean', yAxis: { log: true } } } }] });
@@ -316,9 +316,9 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
     graphs: [{ id: 'g1', tableId: 't1', resultId: 'r1', spec: { chartType: 'dot', groups: [], opts: { errorType: 'sd' } } }] };
   const meanBytes = JSON.stringify(meanV27), m28 = Migrations.migrate(meanV27);
   ok('a version-27 project advances to the current version with its results and graphs untouched',
-    Migrations.CURRENT === 29 && m28.project.v === 29 && m28.from === 27 && !m28.newer && m28.project.results === meanV27.results &&
+    Migrations.CURRENT === 30 && m28.project.v === 30 && m28.from === 27 && !m28.newer && m28.project.results === meanV27.results &&
     m28.project.graphs === meanV27.graphs && JSON.stringify(meanV27) === meanBytes);
-  const v27Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 27;') + '\nProjectMigrations', {});
+  const v27Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 27;') + '\nProjectMigrations', {});
   const medianV28 = Object.assign({}, m28.project, { graphs: ['median', 'median-iqr', 'median-range', 'median-ci95'].map((errorType, k) =>
     ({ id: 'g' + k, tableId: 't1', spec: { chartType: k % 2 ? 'grouped' : 'dot', groups: [], opts: { errorType } } })) });
   ok('a version-27 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot draw a median graph as a mean graph',
@@ -327,15 +327,28 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
   // a version-28 MinaStat would drop the record on save and leave a table that no longer follows.
   const plainV28 = { v: 28, tables: [{ id: 't1', type: 'column', name: 'IL-6', columns: [{ name: 'A', role: 'group' }], rows: [['2']] }], results: [], graphs: [] };
   const plainV28Bytes = JSON.stringify(plainV28), m29 = Migrations.migrate(plainV28);
-  ok('a version-28 project advances to version 29 with its tables, results and graphs untouched',
-    Migrations.CURRENT === 29 && m29.project.v === 29 && m29.from === 28 && !m29.newer && m29.project.tables === plainV28.tables &&
+  ok('a version-28 project advances to the current version with its tables, results and graphs untouched',
+    Migrations.CURRENT === 30 && m29.project.v === 30 && m29.from === 28 && !m29.newer && m29.project.tables === plainV28.tables &&
     m29.project.results === plainV28.results && m29.project.graphs === plainV28.graphs && JSON.stringify(plainV28) === plainV28Bytes);
-  const v28Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 29;', 'const CURRENT = 28;') + '\nProjectMigrations', {});
+  const v28Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 28;') + '\nProjectMigrations', {});
   const logV29 = Object.assign({}, m29.project, { tables: m29.project.tables.concat([{ id: 't2', type: 'column', name: 'IL-6 (log10)',
     columns: [{ name: 'A', role: 'group' }], rows: [[String(Math.log10(2))]], logOf: { sourceTableId: 't1', base: 'log10' } }]) });
   ok('a version-28 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop a log table\'s link to its original',
     v28Build.CURRENT === 28 && v28Build.migrate(logV29).newer === true && v28Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v28Build.migrate(plainV28).newer === false);
-  const current = Object.assign({}, project, { v: 29 });
+  // Version 30: a second row of x-axis labels under a graph's group names (graphs[].spec.opts.xGroupLabels,
+  // .xGroupLine, .xGroupShorten); a version-29 MinaStat would draw the graph without it and drop it.
+  const plainV29 = { v: 29, tables: [{ id: 't1', type: 'column', name: 'IL-6', columns: [{ name: 'WT Vehicle', role: 'group' }], rows: [['2']] }], results: [],
+    graphs: [{ id: 'g1', tableId: 't1', name: 'IL-6', spec: { chartType: 'bar', groups: [{ name: 'WT Vehicle', values: [2] }], opts: {} } }] };
+  const plainV29Bytes = JSON.stringify(plainV29), m30 = Migrations.migrate(plainV29);
+  ok('a version-29 project advances to version 30 with its tables, results and graphs untouched',
+    Migrations.CURRENT === 30 && m30.project.v === 30 && m30.from === 29 && !m30.newer && m30.project.tables === plainV29.tables &&
+    m30.project.results === plainV29.results && m30.project.graphs === plainV29.graphs && JSON.stringify(plainV29) === plainV29Bytes);
+  const v29Build = require('vm').runInNewContext(fs.readFileSync(require.resolve('../js/project-migrations.js'), 'utf8').replace('const CURRENT = 30;', 'const CURRENT = 29;') + '\nProjectMigrations', {});
+  const labelledV30 = Object.assign({}, m30.project, { graphs: m30.project.graphs.map((g) => Object.assign({}, g, { spec: Object.assign({}, g.spec,
+    { opts: { xGroupLabels: ['WT'], xGroupLine: 'bracket', xGroupShorten: true } }) })) });
+  ok('a version-29 MinaStat sees every project this version writes as newer, so it opens it only as an unsaved copy and cannot drop a graph\'s second row of x-axis labels',
+    v29Build.CURRENT === 29 && v29Build.migrate(labelledV30).newer === true && v29Build.migrate(Migrations.migrate({ tables: [] }).project).newer === true && v29Build.migrate(plainV29).newer === false);
+  const current = Object.assign({}, project, { v: 30 });
   const m3 = Migrations.migrate(current);
   ok('a current project is returned unchanged', m3.project === current && m3.newer === false);
   const m99 = Migrations.migrate(Object.assign({}, project, { v: 99, futureField: { x: 1 } }));
@@ -413,7 +426,7 @@ const throwsWith = async (fn, re) => { try { await fn(); return false; } catch (
       && JSON.stringify(read({ normalEvidence: 'normal', unit: 'many', note: 'x' })) === JSON.stringify({ normalEvidence: 'normal' }));
     const v25 = { v: 25, tables: [base], results: [], graphs: [] };
     const m25 = Migrations.migrate(v25);
-    ok('M5 design: a version-25 project opens at version 29 with no design anywhere', m25.project.v === 29 && m25.from === 25 && !m25.newer
+    ok('M5 design: a version-25 project opens at version 30 with no design anywhere', m25.project.v === 30 && m25.from === 25 && !m25.newer
       && m25.project.tables.every((t) => !('design' in t)) && m25.project.tables.map(D.fromJSON).every((t) => !('design' in t)));
   }
 

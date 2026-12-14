@@ -1,4 +1,4 @@
-// The median error-bar choices (project version 29) and the box plot's quartiles. Plain Node:
+// The median error-bar choices (project version 30) and the box plot's quartiles. Plain Node:
 // node tests/median-error-bars.check.js
 // - Engine: Charts.medianStat / medianCI95 against NumPy and SciPy (tests/median-error-bars-oracle.py ->
 //   median-error-bars-reference-scipy.json) and R (tests/median-error-bars-reference.R ->
@@ -149,6 +149,6 @@ for (const errorType of MEDIAN) {
   }
 }
 
-ok('projects are saved at version 29', Migrations.CURRENT === 29);
+ok('projects are saved at version 30', Migrations.CURRENT === 30);
 
 console.log(`${pass} median error bar checks passed`);

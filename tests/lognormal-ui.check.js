@@ -1,6 +1,6 @@
 // Lognormal data in the real renderer (project version 27): the unpaired t test and the
 // Mann-Whitney test with Distribution: Lognormal, One-way ANOVA with Distribution: Lognormal (project
-// version 29: tests/lognormal-anova.check.js checks its engine against R and SciPy), the normality tests with Test for: Lognormal
+// version 30: tests/lognormal-anova.check.js checks its engine against R and SciPy), the normality tests with Test for: Lognormal
 // or both, the "Geometric mean only" graph, the "Your data" advice and report sentence for the
 // lognormal t test, and save and reopen. Every number is checked against the engine
 // (js/stats-tests.js, js/stats-normality.js), which tests/lognormal.check.js checks against R and
@@ -172,7 +172,7 @@ app.whenReady().then(async () => {
     return !!s && s.value === 'geomean' && s.querySelector('option[value="geomean"]').textContent === 'Geometric mean only';
   })()`));
 
-  // --- One-way ANOVA with Distribution: Lognormal (project version 29) ---
+  // --- One-way ANOVA with Distribution: Lognormal (project version 30) ---
   const il6 = { Vehicle: [6.65, 8.22, 27.05, 9.28, 18.08, 13.55, 7.12, 5.8], 'Drug A': [7.26, 15.39, 15.49, 16, 5.2, 12.05, 11.91, 20.56], 'Drug B': [28.28, 37.75, 18.41, 20.05, 33.94, 30.13, 46.06, 26.96] };
   const il6Names = Object.keys(il6), il6Groups = il6Names.map((name) => ({ name, values: il6[name] }));
   const lnA = T.lognormalANOVA(il6Groups), plainA = T.oneWayANOVA(il6Groups), lnBF = T.brownForsythe(lnA.logs);
@@ -272,7 +272,7 @@ app.whenReady().then(async () => {
 
   // --- Save and reopen ---
   s = await state();
-  ok('the project is saved at version 29', s.v === 29);
+  ok('the project is saved at version 30', s.v === 30);
   await run(`window.StatLab.loadStateJSON(${J(J(s))})`);
   const reopened = await state();
   ok('the lognormal analyses and their graphs survive save and reopen', J(reopened.results.map((r) => r.spec)) === J(s.results.map((r) => r.spec)) &&

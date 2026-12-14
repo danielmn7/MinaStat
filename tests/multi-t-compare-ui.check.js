@@ -157,7 +157,7 @@ app.whenReady().then(async () => {
 
   // --- Save and reopen ---
   const s = await state();
-  ok('the project is saved at version 29', s.v === 29);
+  ok('the project is saved at version 30', s.v === 30);
   await run(`window.StatLab.loadStateJSON(${J(J(s))})`);
   const back = await state();
   ok('every Compare choice and its brackets survive save and reopen', J(back.results.map((r) => r.spec)) === J(s.results.map((r) => r.spec)) &&

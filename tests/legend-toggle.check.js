@@ -44,8 +44,8 @@ const vbW = (svg) => +svg.match(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+) [\d.]+"/)[1];
     same(Charts.fromSpec(spec(t, { showLegend: true }))) === same(Charts.fromSpec(spec(t, {})))));
 
   // ---- project version ----
-  ok('projects are saved at version 29, and a version-17 project steps up with nothing else changed', Migrations.CURRENT === 29 &&
-    JSON.stringify(attempt(() => Migrations.migrate({ v: 17, tables: [], figures: [] }))) === JSON.stringify({ project: { v: 29, tables: [], figures: [] }, from: 17, newer: false }));
+  ok('projects are saved at version 30, and a version-17 project steps up with nothing else changed', Migrations.CURRENT === 30 &&
+    JSON.stringify(attempt(() => Migrations.migrate({ v: 17, tables: [], figures: [] }))) === JSON.stringify({ project: { v: 30, tables: [], figures: [] }, from: 17, newer: false }));
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail) process.exit(1);

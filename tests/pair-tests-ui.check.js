@@ -208,7 +208,7 @@ app.whenReady().then(async () => {
     firstG.spec.opts.sig[0].i === 1 && firstG.spec.opts.sig[0].j === 2 && firstG.spec.groups.length === 5);
 
   // --- Save and reopen ---
-  ok('the project is saved at version 29', s.v === 29);
+  ok('the project is saved at version 30', s.v === 30);
   await run(`window.StatLab.loadStateJSON(${JSON.stringify(JSON.stringify(s))})`);
   const reopened = await state();
   ok('chosen pairs and their brackets survive save and reopen', JSON.stringify(reopened.results.map((r) => r.spec)) === JSON.stringify(s.results.map((r) => r.spec)) &&

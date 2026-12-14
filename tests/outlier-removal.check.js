@@ -218,7 +218,7 @@ async function exercise() {
 
   // ---- save and reopen ----
   const saved = await state();
-  ok('the saved project is at the current version and carries the record on the copy only', saved.v === 29 && !!copy?.outlierRemoval && J(tableOf(saved, copyId)?.outlierRemoval) === J(copy.outlierRemoval) &&
+  ok('the saved project is at the current version and carries the record on the copy only', saved.v === 30 && !!copy?.outlierRemoval && J(tableOf(saved, copyId)?.outlierRemoval) === J(copy.outlierRemoval) &&
     saved.tables.filter((t) => 'outlierRemoval' in t).length === 1);
   ok('the project reopens', await load(saved));
   ok('the record survives save and reopen, and the ⚠ is back', !!copy?.outlierRemoval && J(tableOf(await state(), copyId)?.outlierRemoval) === J(copy.outlierRemoval) &&

@@ -131,7 +131,7 @@ async function exercise() {
     ['', 'Not in a figure', true, '3', ['t4:', 't5:', 't6:']]]);
   ok('the first opening of an older project says the tables are now sorted by figure', /sorted by figure/.test(await toast()) && /By table/.test(await toast()));
   const first = await state();
-  ok('the sorted project is saved at the current version with nothing added for membership', first.v === 29 && !('plans' in first.navigator) && !('group' in first.navigator) &&
+  ok('the sorted project is saved at the current version with nothing added for membership', first.v === 30 && !('plans' in first.navigator) && !('group' in first.navigator) &&
     J(first.figures.map((f) => f.panels)) === J([older().figures[1], older().figures[2], older().figures[0]].map((f) => first.figures.find((x) => x.id === f.id).panels)));
   await hideToast();
   ok('reopening the project once it is saved at the current version does not repeat the message', await load(first) && !(await toast()));

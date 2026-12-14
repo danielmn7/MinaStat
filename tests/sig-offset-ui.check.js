@@ -199,7 +199,7 @@ async function exercise() {
   await run('window.desktop.saveProjectAs()');
   const pkg = ProjectFile.readPackage(fs.readFileSync(savePath)), saved = JSON.parse(pkg.projectJson);
   await run(`window.StatLab.loadStateJSON(${J(pkg.projectJson)})`);
-  ok('bracket positions survive save and reopen, in a project saved at the current version (29)', saved.v === 29 &&
+  ok('bracket positions survive save and reopen, in a project saved at the current version (30)', saved.v === 30 &&
     saved.graphs[0].spec.opts.sigStyle.offsetPt === 2 && saved.graphs[0].spec.opts.sig[2].offsetPt === 1 && same((await state()).graphs, live.graphs));
   ok('the renderer logged no unexpected errors', errors.length === 0);
   console.log(`\n${pass} bracket position UI checks passed`);

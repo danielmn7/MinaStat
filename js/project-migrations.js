@@ -45,11 +45,13 @@
  *               Median with 95% CI (graphs[].spec.opts.errorType 'median', 'median-iqr', 'median-range', 'median-ci95')
  *           29  a table holding the logarithms of another table, which it follows (tables[].logOf),
  *               and the lognormal one-way ANOVA (results[].spec.lognormal on kind 'anova')
+ *           30  a second row of x-axis labels under a graph's group names (graphs[].spec.opts.xGroupLabels,
+ *               with .xGroupLine 'bracket' or 'none' and .xGroupShorten)
  */
 const ProjectMigrations = (function () {
   'use strict';
 
-  const CURRENT = 29;
+  const CURRENT = 30;
   // STEPS[n] upgrades a version-n project to version n + 1.
   const STEPS = {
     1: (p) => Object.assign({}, p, { v: 2, figures: Array.isArray(p.figures) ? p.figures : [], assets: Array.isArray(p.assets) ? p.assets : [] }),
@@ -136,6 +138,10 @@ const ProjectMigrations = (function () {
     // ordinary table with the values of the last save that no longer follows its original, so it
     // must see these as newer.
     28: (p) => Object.assign({}, p, { v: 29 }),
+    // A graph may now draw a second row of labels under its group names (graphs[].spec.opts.xGroupLabels,
+    // .xGroupLine, .xGroupShorten); older projects have none. A version-29 MinaStat would draw the graph
+    // without that row and drop it on the next data edit, so it must see these as newer.
+    29: (p) => Object.assign({}, p, { v: 30 }),
   };
 
   function migrate(project) {

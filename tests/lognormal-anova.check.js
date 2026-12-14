@@ -1,4 +1,4 @@
-// Lognormal one-way ANOVA in the engine (project version 29): lognormalANOVA (the one-way ANOVA on
+// Lognormal one-way ANOVA in the engine (project version 30): lognormalANOVA (the one-way ANOVA on
 // the natural logarithms, with each group's geometric mean, its 95% CI and its geometric SD) and
 // lognormalRatios (each comparison made on the logarithms, as the ratio of geometric means, first ÷
 // second, with the method's own interval). Every number is checked against base R

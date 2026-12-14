@@ -216,13 +216,13 @@ async function exercise() {
   }
 
   // ---- save and reopen ----
-  await check('save -> reopen keeps the swap, in a project saved at version 29, and draws it again', async () => {
+  await check('save -> reopen keeps the swap, in a project saved at version 30, and draws it again', async () => {
     await run('window.desktop.saveProjectAs()');
     const pkg = ProjectFile.readPackage(fs.readFileSync(savePath)), saved = JSON.parse(pkg.projectJson);
     await run(`window.StatLab.loadStateJSON(${J(pkg.projectJson)})`);
     await openGraph('g1');
     const d = await canvas();
-    return saved.v === 29 && saved.graphs[0].spec.opts.swapFactors === true && !('swapFactors' in saved.graphs[1].spec.opts) &&
+    return saved.v === 30 && saved.graphs[0].spec.opts.swapFactors === true && !('swapFactors' in saved.graphs[1].spec.opts) &&
       same(d.axis, groupNames) && same(d.legend, ['Week 8', 'Baseline', 'Week 4']); });
   ok('the renderer logged no unexpected errors', errors.length === 0);
   console.log(`\n${pass} swap factors UI checks passed${failed ? ', ' + failed + ' failed' : ''}`);

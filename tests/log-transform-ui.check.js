@@ -318,7 +318,7 @@ async function exercise() {
   // ---- save and reopen ----
   const saved = await state();
   const rec = saved.tables.find((t) => t.id === kid);
-  ok('the project saves at version 29 with the log table\'s record and values', saved.v === 29 && J(rec.logOf) === J({ sourceTableId: 't1', base: 'log10' }) && rec.rows.length === 8);
+  ok('the project saves at version 30 with the log table\'s record and values', saved.v === 30 && J(rec.logOf) === J({ sourceTableId: 't1', base: 'log10' }) && rec.rows.length === 8);
   ok('an ordinary table saves no record', !('logOf' in saved.tables.find((t) => t.id === 't2')));
   ok('the saved project reopens', await load(saved));
   ok('after reopening the log tables are inside their original again', J(await nested('t1')) === J([kid, kid2]));
