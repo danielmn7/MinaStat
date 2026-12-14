@@ -113,10 +113,10 @@ In a graph, the ribbon above the preview holds chart type, individual
 points, **Chart options**, **Axes**, **Text** (font, sizes, bold), title size, **Color palette and
 style**, **Markers**, **Comparisons**, **Order**, compact column spacing and
 **Fit**. Available controls follow the chart family. Fit adjusts only the screen
-preview, not print size or exported artwork. **Analyze** remains a text action;
-source data has a named icon. **More → Duplicate / SVG / PNG /
-Delete** holds the remaining graph actions. Unavailable graphs retain their
-source-correction warning and cannot be exported.
+preview, not print size or exported artwork. **Analyze** remains a text action,
+with **Export → SVG / PNG** beside it in the same colour; source data has a
+named icon. **More → Duplicate / Delete** holds the remaining graph actions.
+Unavailable graphs retain their source-correction warning and cannot be exported.
 
 ![MinaStat with a grouped bar graph open: the data tables and their graphs in the sidebar, the graph ribbon above the preview](docs/screenshots/analysis.png)
 

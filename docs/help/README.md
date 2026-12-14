@@ -11,7 +11,7 @@ This guide describes the functionality in this source checkout. A released insta
 
 1. Use **Data → Load example**, **New table**, or **Import data**. Choose a table layout that matches the experiment.
 2. Enter or paste data, choose **Analyze**, and inspect both the result and its assumptions. Use **Graph** to create or open a graph.
-3. Customize the graph, then download it with **More → SVG** or **PNG**.
+3. Customize the graph, then download it with **Export → SVG** or **PNG** (the button beside **Analyze**).
 4. File each table under the figure it belongs to (**＋ New figure** in the sidebar), so the project is organised the way the paper is.
 5. Save a portable project with **Save** or **File → Save As**. Keep an independent backup of the project and source data.
 

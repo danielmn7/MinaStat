@@ -4714,18 +4714,27 @@
         srcTable ? el('button', { class: 'btn btn-accent', onclick: () => openAnalyze(srcTable, null, graph) }, '∑ Analyze') : null,
         srcTable ? el('button', { class: 'btn', id: 'graph-source', onclick: () => setActive('data', srcTable.id) }, '▦ Data') : null,
         el('button', { class: 'btn', id: 'graph-duplicate', title: 'Make a separate copy to customize on its own — this graph stays as it is', onclick: () => duplicateGraph(graph.id) }, '⧉ Duplicate'),
-        el('button', { class: 'btn', id: 'graph-svg', disabled: !!graph.spec.unavailable, onclick: () => exportSVG(graph) }, '⤓ SVG'),
-        el('button', { class: 'btn', id: 'graph-png', disabled: !!graph.spec.unavailable, onclick: () => exportPNG(graph) }, '⤓ PNG'),
+        el('button', { class: 'btn', id: 'graph-svg', disabled: !!graph.spec.unavailable, 'data-ui-tip': 'SVG: a vector file that stays sharp at any size and opens in Illustrator or Inkscape.', onclick: () => exportSVG(graph) }, '⤓ SVG'),
+        el('button', { class: 'btn', id: 'graph-png', disabled: !!graph.spec.unavailable, 'data-ui-tip': 'PNG: an image at twice screen resolution, for slides and documents.', onclick: () => exportPNG(graph) }, '⤓ PNG'),
         el('button', { class: 'btn btn-ghost', id: 'graph-delete', onclick: () => deleteGraph(graph.id) }, '🗑 Delete')));
     head.prepend(navigatorButton('graph-navigator-toggle', 'Toggle project navigator'));
     const actions = head.querySelector('.view-actions');
     const source = actions.querySelector('#graph-source');
     if (source) UiControls.decorate(source, 'table', 'Open source data');
+    // ⤓ Export sits directly right of ∑ Analyze, the same size and colour, and opens the graph's
+    // export formats (SVG, PNG); the ⋯ More menu keeps Duplicate and Delete.
+    const exportMenu = UiControls.popup('graph-export', 'Export', null,
+      ['graph-svg', 'graph-png'].map((id) => actions.querySelector('#' + id)), true);
+    exportMenu.trigger.className = 'btn btn-accent';
+    exportMenu.trigger.textContent = '⤓ Export';
+    exportMenu.trigger.dataset.uiTip = 'Export: save this graph as an SVG (vector, editable) or PNG (image) file.';
+    exportMenu.panel.classList.add('ui-export-popup');
     const more = UiControls.popup('graph-more', 'More graph actions', 'more',
-      ['graph-duplicate', 'graph-svg', 'graph-png', 'graph-delete'].map((id) => actions.querySelector('#' + id)));
-    more.panel.addEventListener('click', (event) => {
-      if (event.target.closest('button') && more.panel.isConnected && more.panel.matches(':popover-open')) more.panel.hidePopover();
-    });
+      ['graph-duplicate', 'graph-delete'].map((id) => actions.querySelector('#' + id)));
+    [exportMenu, more].forEach((menu) => menu.panel.addEventListener('click', (event) => {
+      if (event.target.closest('button') && menu.panel.isConnected && menu.panel.matches(':popover-open')) menu.panel.hidePopover();
+    }));
+    actions.insertBefore(exportMenu.root, source || actions.firstChild);
     actions.append(more.root);
     const flag = outlierFlag(graph.tableId);
     if (flag) head.append(flag);

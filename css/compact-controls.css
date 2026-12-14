@@ -12,6 +12,9 @@
 .ui-menu { display:inline-flex; align-items:center; flex:none; }
 .ui-popup[popover] { position:fixed; inset:auto; margin:0; width:276px; max-width:calc(100vw - 16px); max-height:calc(100vh - 16px); overflow:auto; padding:11px; border:1px solid var(--line-strong); border-radius:7px; background:var(--panel); color:var(--ink); box-shadow:var(--shadow-lg); font:inherit; }
 .ui-popup > .btn { display:block; width:100%; text-align:left; margin:2px 0; }
+.ui-popup.ui-export-popup[popover] { width:auto; min-width:120px; padding:6px; }
+/* ⤓ Export stretches to the header row like ∑ Analyze beside it, so the two are the same height. */
+.view-actions > .ui-menu > .btn-accent { align-self:stretch; }
 .ui-popup .ctrl-group { margin-bottom:10px; }
 .ui-popup .ctrl-note { font-size:11px; }
 #ui-tooltip { position:fixed; z-index:250; pointer-events:none; max-width:270px; padding:6px 8px; border:1px solid var(--ink); border-radius:5px; background:var(--ink); color:var(--panel); font-size:11px; line-height:1.35; box-shadow:var(--shadow); }

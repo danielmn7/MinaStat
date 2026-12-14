@@ -517,8 +517,27 @@ cases.analysisEdits = async () => {
   ok('graph actions are compact icons with accessible names', await run(`(() => {
     const src = document.querySelector('#graph-source');
     return src.getAttribute('aria-label') === 'Open source data' &&
-      ['graph-duplicate','graph-svg','graph-png','graph-delete'].every((id) => document.getElementById(id).closest('#graph-more') && document.getElementById(id).textContent.trim().length > 2);
+      ['graph-duplicate','graph-delete'].every((id) => document.getElementById(id).closest('#graph-more') && document.getElementById(id).textContent.trim().length > 2);
   })()`));
+  // ⤓ Export: directly right of ∑ Analyze, drawn like it, holding the SVG and PNG exports.
+  ok('⤓ Export sits directly right of ∑ Analyze and holds SVG then PNG (not in More)', await run(`(() => {
+    const t = document.querySelector('#graph-export-trigger'), a = t && t.closest('.ui-menu').previousElementSibling;
+    const items = Array.from(document.querySelectorAll('#graph-export > button')).map((b) => b.id);
+    return !!a && a.textContent === '∑ Analyze' && t.textContent === '⤓ Export' && items.join() === 'graph-svg,graph-png' &&
+      !document.querySelector('#graph-more #graph-svg, #graph-more #graph-png');
+  })()`));
+  ok('⤓ Export is the same height, colour, text size and shape as ∑ Analyze', await run(`(() => {
+    const t = document.querySelector('#graph-export-trigger'), a = t.closest('.ui-menu').previousElementSibling;
+    const rt = t.getBoundingClientRect(), ra = a.getBoundingClientRect(), ct = getComputedStyle(t), ca = getComputedStyle(a);
+    return Math.abs(rt.height - ra.height) < 0.5 && Math.abs(rt.top - ra.top) < 0.5 && rt.left > ra.right && rt.left - ra.right < 8 &&
+      ['backgroundColor','color','fontSize','fontWeight','paddingTop','paddingLeft','borderRadius','borderTopColor'].every((k) => ct[k] === ca[k]);
+  })()`));
+  ok('⤓ Export shows its instant tip on hover, and has no native title', await hoverTip('#graph-export-trigger') === 'Export: save this graph as an SVG (vector, editable) or PNG (image) file.' &&
+    await run('!document.querySelector("#graph-export-trigger").hasAttribute("title")'));
+  await openMenu('export');
+  await capture('analysis-export-menu-1440x960');
+  ok('the Export menu opens under its button with SVG and PNG visible', await run(`['#graph-svg','#graph-png'].every((s) => document.querySelector(s).checkVisibility())`));
+  await closeMenu('export');
   ok('no control shows a native title beside its custom tooltip', await run('document.querySelectorAll("[data-ui-tip][title]").length === 0'));
   const graphs = (await state()).graphs.length;
   await openMenu('more');
@@ -563,20 +582,20 @@ cases.analysisActions = async () => {
   })()`);
   try {
     const before = await state();
-    await openMenu('more'); await click('#graph-svg');
+    await openMenu('export'); await click('#graph-svg');
     await run('Promise.all(window.__downloads.map(d=>d.ready)).then(()=>null)');
-    ok('More SVG downloads an actual SVG and dismisses the popup', await run(`(() => {
+    ok('Export → SVG downloads an actual SVG and dismisses the popup', await run(`(() => {
       const d=window.__downloads[0]; return d?.name==='Graph.svg' && d.type==='image/svg+xml' &&
         new TextDecoder().decode(Uint8Array.from(d.bytes)).includes('<svg') && !document.querySelector('.ui-popup:popover-open');
     })()`));
-    await openMenu('more'); await click('#graph-png');
-    ok('More PNG reaches the browser download', await until('window.__downloads.length === 2', 'PNG download').then(()=>true,()=>false));
+    await openMenu('export'); await click('#graph-png');
+    ok('Export → PNG reaches the browser download', await until('window.__downloads.length === 2', 'PNG download').then(()=>true,()=>false));
     await run('Promise.all(window.__downloads.map(d=>d.ready)).then(()=>null)');
-    ok('More PNG downloads a real PNG and dismisses the popup', await run(`(() => {
+    ok('Export → PNG downloads a real PNG and dismisses the popup', await run(`(() => {
       const d=window.__downloads[1]; return d?.name==='Graph.png' && d.type==='image/png' &&
         d.bytes.slice(0,8).join() === '137,80,78,71,13,10,26,10' && !document.querySelector('.ui-popup:popover-open');
     })()`));
-    assert.deepStrictEqual(await state(), before, 'More exports do not edit research data');
+    assert.deepStrictEqual(await state(), before, 'Exports do not edit research data');
     await openMenu('more'); await click('#graph-delete');
     ok('More Delete removes the selected graph without leaving a detached popup', (await state()).graphs.length === 0 &&
       !await run('!!document.querySelector(".ui-popup:popover-open")'));
@@ -612,19 +631,20 @@ cases.analysisEvidence = async () => {
     ok('long names keep header and graph actions reachable at ' + w, await run(`(() => {
       const p=document.querySelector('#project-file'), s=getComputedStyle(p);
       return p.title.endsWith('.statlab') && s.textOverflow==='ellipsis' && document.documentElement.scrollWidth<=innerWidth &&
-        ['#btn-save','#graph-more-trigger'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return e.checkVisibility() && r.right<=innerWidth && e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
+        ['#btn-save','#graph-export-trigger','#graph-more-trigger'].every(s=>{const e=document.querySelector(s),r=e.getBoundingClientRect();return e.checkVisibility() && r.right<=innerWidth && e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
     })()`));
     await capture(`final-analysis-long-names-${w}x${h}`);
     await run('window.StatLab.setProjectFile(null)');
     const broken = fixture(); broken.graphs[0].spec.unavailable = 'The source column is empty.';
     assert.ok(await run(`window.StatLab.loadStateJSON(${J(J(broken))})`), 'unavailable fixture loads');
     await until('!!document.querySelector(".graph-unavailable")', 'unavailable graph');
-    await openMenu('more');
+    await openMenu('export');
     ok('unavailable source warning and disabled exports remain visible at ' + w, await run(`(() => {
       const n=document.querySelector('.graph-unavailable'); return n.checkVisibility() && n.textContent.includes('The source column is empty.') &&
-        document.querySelector('#graph-svg').disabled && document.querySelector('#graph-png').disabled;
+        document.querySelector('#graph-svg').disabled && document.querySelector('#graph-png').disabled &&
+        document.querySelector('#graph-svg').checkVisibility() && !document.querySelector('#graph-export-trigger').disabled;
     })()`));
-    await capture(`final-analysis-unavailable-${w}x${h}`); await closeMenu('more');
+    await capture(`final-analysis-unavailable-${w}x${h}`); await closeMenu('export');
   }
 };
 // Keyboard only: open a ribbon popup, work inside it, leave it, and reach the ribbon title size.

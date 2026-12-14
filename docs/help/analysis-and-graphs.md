@@ -461,4 +461,4 @@ When several brackets stack on a bar, dot or box chart, the graph makes room abo
 
 An empty field uses the standard look, and **Reset sizes** clears them all. Double-click a line, bar, error bar or axis to open the popup at the matching field; double-clicking a data point still opens its symbol menu. These sizes belong to the graph, so they also apply when the graph is exported on its own.
 
-**Fit** changes the on-screen preview, not exported artwork or print size. Use **More → SVG** or **PNG** to download a graph.
+**Fit** changes the on-screen preview, not exported artwork or print size. Use **Export → SVG** or **PNG** (beside **Analyze**) to download a graph.
