@@ -46,7 +46,8 @@
  *           29  a table holding the logarithms of another table, which it follows (tables[].logOf),
  *               and the lognormal one-way ANOVA (results[].spec.lognormal on kind 'anova')
  *           30  a second row of x-axis labels under a graph's group names (graphs[].spec.opts.xGroupLabels,
- *               with .xGroupLine 'bracket' or 'none' and .xGroupShorten)
+ *               with .xGroupLine 'bracket' or 'none' and .xGroupShorten; a grouped graph's column groups
+ *               have their own, .xGroupColLabels, drawn while its factors are swapped)
  */
 const ProjectMigrations = (function () {
   'use strict';
@@ -139,7 +140,7 @@ const ProjectMigrations = (function () {
     // must see these as newer.
     28: (p) => Object.assign({}, p, { v: 29 }),
     // A graph may now draw a second row of labels under its group names (graphs[].spec.opts.xGroupLabels,
-    // .xGroupLine, .xGroupShorten); older projects have none. A version-29 MinaStat would draw the graph
+    // .xGroupColLabels, .xGroupLine, .xGroupShorten); older projects have none. A version-29 MinaStat would draw the graph
     // without that row and drop it on the next data edit, so it must see these as newer.
     29: (p) => Object.assign({}, p, { v: 30 }),
   };

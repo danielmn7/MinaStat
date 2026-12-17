@@ -1,7 +1,8 @@
 // The second row of x-axis labels in the real renderer (graph opts.xGroupLabels, .xGroupLine,
 // .xGroupShorten; project version 30), driven with real pointer and keyboard input: the boxes in
 // Axis labels and scale, joining, Fill from first word, Clear, the line choice, Shorten names, a click
-// on a drawn label, reordering, the graph made again from its table, save and reopen.
+// on a drawn label, reordering, the graph made again from its table, save and reopen; then the same on a
+// Grouped table's graph, whose rows and column groups (Swap factors) each keep their own labels.
 // Run: electron tests/x-group-labels-ui.check.js   (STATLAB_HEADLESS=1 to keep it off screen;
 // UI_EVIDENCE=<dir> writes a PNG of each checkpoint)
 require('./support/headless');
@@ -105,6 +106,19 @@ function fixture() {
     active: { view: 'graph', id: 'g' },
   };
 }
+// A Grouped table: genotype x drug in the rows, sex in the column groups (three replicates each).
+const ROWS = ['WT Vehicle', 'WT Drug', 'KO Vehicle', 'KO Drug'], SEXES = ['Male', 'Female'];
+function groupedFixture() {
+  const cells = [[[10, 12, 11], [9, 11, 10]], [[18, 20, 19], [16, 17, 18]], [[11, 13, 12], [12, 14, 13]], [[25, 27, 26], [22, 24, 23]]];
+  return {
+    tables: [{ id: 'tg', type: 'grouped', name: 'Genotype x drug by sex', notes: '', columns: [], groupNames: SEXES, nsub: 3, rowTitles: ROWS,
+      rows: cells.map((row) => row.flatMap((reps) => reps.map(String))) }],
+    results: [],
+    graphs: [{ id: 'gg', tableId: 'tg', name: 'Genotype x drug by sex', spec: { chartType: 'grouped', cells, rowNames: ROWS, colNames: SEXES,
+      opts: { title: 'Response', yLabel: 'Value', errorType: 'sem' } } }],
+    active: { view: 'graph', id: 'gg' },
+  };
+}
 async function load(data) {
   assert.ok(await run(`window.StatLab.loadStateJSON(${J(J(data))})`), 'fixture loads');
   await until('!!document.querySelector("#graph-canvas svg")', 'graph drawn');
@@ -114,6 +128,16 @@ const drawn = () => run(`Array.from(document.querySelectorAll('#graph-canvas svg
 // The names under the axis: level centred text drawn straight on the graph, less its title (the turned y title is left out).
 const names = () => run(`Array.from(document.querySelectorAll('#graph-canvas svg > text[text-anchor="middle"]')).filter((t) => !t.hasAttribute('transform')).map((t) => t.textContent).filter((t) => t !== 'Response')`);
 const boxes = () => run(`Array.from(document.querySelectorAll('#graph-xgroup .xgroup-rows input')).map((i) => i.value)`);
+const boxNames = () => run(`Array.from(document.querySelectorAll('#graph-xgroup .xgroup-rows input')).map((i) => i.getAttribute('aria-label'))`);
+const spansDrawn = async () => (await drawn()).map((d) => [d.from, d.text]);
+async function closePopups() {
+  for (const id of ['graph-axes', 'graph-order']) {
+    if (await run(`!!document.querySelector('#${id}')?.matches(':popover-open')`)) {
+      await key('Escape', 27);
+      await until(`!document.querySelector('#${id}').matches(':popover-open')`, id + ' closed');
+    }
+  }
+}
 const isOpen = () => run(`!!document.querySelector('#graph-axes')?.matches(':popover-open')`);
 async function openAxes() {
   if (!await isOpen()) await click('#graph-axes-trigger');
@@ -235,6 +259,77 @@ app.whenReady().then(async () => {
     return p.top >= 0 && p.bottom <= innerHeight && p.right <= innerWidth && b.top >= p.top && b.bottom <= p.bottom; })()`));
   await capture('xgroup-narrow');
   await key('Escape', 27);
+
+  // --- a Grouped table's graph: labels under the rows, and the column groups' own when swapped ---
+  win.setContentSize(1440, 960);
+  await until('innerWidth === 1440 && innerHeight === 960', 'wide viewport again');
+  await load(groupedFixture());
+  await openAxes();
+  ok('a grouped graph has X-axis group labels with one empty box per row, named', J(await boxNames()) === J(ROWS.map((n) => 'Group label for ' + n)) &&
+    (await boxes()).every((v) => v === ''));
+  await click('#graph-xgroup-fill');
+  ok('Fill from first word labels the rows, saved as the rows\' labels, and the graph draws one label per run',
+    J((await opts()).xGroupLabels) === J(['WT', 'WT', 'KO', 'KO']) && J(await spansDrawn()) === J([[0, 'WT'], [2, 'KO']]) && (await drawn()).every((d) => d.line));
+  await click('#graph-xgroup-shorten');
+  ok('Shorten names shortens the row names on the graph only', J(await names()) === J(['Vehicle', 'Drug', 'Vehicle', 'Drug']) &&
+    J((await state()).tables[0].rowTitles) === J(ROWS));
+  await capture('xgroup-grouped');
+  await closePopups();
+
+  // swap: the column groups run along the x axis, with boxes of their own
+  await click('#graph-swap-factors');
+  await until(`JSON.parse(window.StatLab.getStateJSON()).graphs[0].spec.opts.swapFactors === true && !!document.querySelector('#graph-canvas svg')`, 'factors swapped');
+  ok('swapped, the rows\' labels are kept but not drawn under the column groups', J((await opts()).xGroupLabels) === J(['WT', 'WT', 'KO', 'KO']) &&
+    (await drawn()).length === 0);
+  await openAxes();
+  ok('swapped, the boxes are the column groups\', empty', J(await boxNames()) === J(SEXES.map((n) => 'Group label for ' + n)) && J(await boxes()) === J(['', '']));
+  await typeInto('#graph-xgroup-0', 'Sex');
+  ok('a label typed for a column group is saved as the column groups\' own and drawn under it, the rows\' labels untouched',
+    J((await opts()).xGroupColLabels) === J(['Sex', '']) && J((await opts()).xGroupLabels) === J(['WT', 'WT', 'KO', 'KO']) && J(await spansDrawn()) === J([[0, 'Sex']]));
+  await capture('xgroup-grouped-swapped');
+  await closePopups();
+  await click('#graph-order-trigger');
+  await until(`document.querySelector('#graph-order').matches(':popover-open')`, 'Order popup (swapped)');
+  await drag(chip(0), chip(1));   // the column groups come first while swapped
+  await until(`JSON.parse(window.StatLab.getStateJSON()).graphs[0].spec.colNames[0] === 'Female'`, 'Female first');
+  ok('dragging a column group carries its label', J((await opts()).xGroupColLabels) === J(['', 'Sex']) && J(await spansDrawn()) === J([[1, 'Sex']]));
+  await closePopups();
+
+  // swap back: the rows' labels return
+  await click('#graph-swap-factors');
+  await until(`!('swapFactors' in JSON.parse(window.StatLab.getStateJSON()).graphs[0].spec.opts) && !!document.querySelector('#graph-canvas svg')`, 'swapped back');
+  ok('swapping back draws the rows\' labels again, and the column groups keep theirs', J(await spansDrawn()) === J([[0, 'WT'], [2, 'KO']]) &&
+    J((await opts()).xGroupColLabels) === J(['', 'Sex']));
+  await click('#graph-order-trigger');
+  await until(`document.querySelector('#graph-order').matches(':popover-open')`, 'Order popup');
+  await drag(chip(0), chip(3));
+  await until(`JSON.parse(window.StatLab.getStateJSON()).graphs[0].spec.rowNames[3] === 'WT Vehicle'`, 'WT Vehicle moved to the end');
+  ok('dragging a row carries its label', J((await opts()).xGroupLabels) === J(['WT', 'KO', 'KO', 'WT']) && J(await spansDrawn()) === J([[0, 'WT'], [1, 'KO'], [3, 'WT']]));
+  await closePopups();
+
+  // made again from its table, then shown as lines
+  await run(`document.querySelector('#graph-source').click()`);
+  await until('!!document.querySelector(".view-head input")', 'grouped data view');
+  await clickExpr(`Array.from(document.querySelectorAll('.view-actions button')).find((b) => b.textContent === '◧ Graph')`, '◧ Graph');
+  await until('!!document.querySelector("#graph-canvas svg")', 'grouped graph again');
+  ok('◧ Graph makes the grouped graph again and keeps both factors\' labels and the order',
+    J([(await opts()).xGroupLabels, (await opts()).xGroupColLabels]) === J([['WT', 'KO', 'KO', 'WT'], ['', 'Sex']]) &&
+    (await state()).graphs[0].spec.rowNames[3] === 'WT Vehicle' && J(await spansDrawn()) === J([[0, 'WT'], [1, 'KO'], [3, 'WT']]));
+  await click('#graph-type-grouped-line');
+  await until(`JSON.parse(window.StatLab.getStateJSON()).graphs[0].spec.chartType === 'grouped-line' && !!document.querySelector('#graph-canvas svg .grouped-line-series')`, 'line graph');
+  ok('the line graph of the same table draws the same labels', J(await spansDrawn()) === J([[0, 'WT'], [1, 'KO'], [3, 'WT']]));
+  await capture('xgroup-grouped-line');
+  await clickExpr(`document.querySelectorAll('#graph-canvas svg .x-group-label text')[1]`, 'KO label on the line graph');
+  await until(`document.querySelector('#graph-axes').matches(':popover-open')`, 'popup opened by the line graph label');
+  ok('clicking KO on the line graph opens its first box, focused', await run(`document.activeElement && document.activeElement.id === 'graph-xgroup-1'`));
+  await closePopups();
+  const groupedSaved = await state();
+  ok('the project is saved at version 30 with both factors\' labels', groupedSaved.v === 30 &&
+    J([groupedSaved.graphs[0].spec.opts.xGroupLabels, groupedSaved.graphs[0].spec.opts.xGroupColLabels]) === J([['WT', 'KO', 'KO', 'WT'], ['', 'Sex']]));
+  await load(fixture());
+  await load(groupedSaved);
+  ok('reopening it draws the same labels under the shortened row names', J(await spansDrawn()) === J([[0, 'WT'], [1, 'KO'], [3, 'WT']]) &&
+    J(await names()) === J(['Drug', 'Vehicle', 'Drug', 'Vehicle']));
 
   // --- graphs without group names along the x axis ---
   const xy = fixture();

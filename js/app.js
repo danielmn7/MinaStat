@@ -104,7 +104,7 @@
   // Data edits must invalidate every graph/result derived from the edited table.
   // Visual controls are intentionally preserved while data-derived fields (means,
   // curves, regression and significance values) are rebuilt from the source table.
-  const LINKED_VISUAL_OPTIONS = ['xGroupLabels', 'xGroupLine', 'xGroupShorten', 'title', 'xLabel', 'yLabel', 'percent', 'atRisk', 'showCI', 'showPoints', 'errorType', 'colors', 'paletteId', 'barBorder', 'barOpacity', 'markStyle', 'barWidth', 'compactSpacing', 'markers', 'marker', 'pointColor', 'pointMarkers', 'fontStyle', 'sigStyle', 'legendPosition', 'showLegend', 'yAxis', 'xAxis', 'xLabelAngle', 'pointsBesideErrorBar', 'swapFactors'];
+  const LINKED_VISUAL_OPTIONS = ['xGroupLabels', 'xGroupColLabels', 'xGroupLine', 'xGroupShorten', 'title', 'xLabel', 'yLabel', 'percent', 'atRisk', 'showCI', 'showPoints', 'errorType', 'colors', 'paletteId', 'barBorder', 'barOpacity', 'markStyle', 'barWidth', 'compactSpacing', 'markers', 'marker', 'pointColor', 'pointMarkers', 'fontStyle', 'sigStyle', 'legendPosition', 'showLegend', 'yAxis', 'xAxis', 'xLabelAngle', 'pointsBesideErrorBar', 'swapFactors'];
   // The chart types a graph can switch to, with their ribbon names. The Analysis ribbon
   // (renderGraphView) builds its chart-type buttons from this list.
   function chartTypesFor(spec) {
@@ -4856,14 +4856,21 @@
       if (Array.isArray(o.xGroupLabels)) o.xGroupLabels = idx.map((oi) => (typeof o.xGroupLabels[oi] === 'string' ? o.xGroupLabels[oi] : ''));
       refresh();
     }
+    // A grouped graph's second-row labels: its rows' (opts.xGroupLabels), or its column groups'
+    // (opts.xGroupColLabels) while its factors are swapped, so each factor keeps its own through a swap.
+    const xGroupKey = () => (Charts.SWAP_CHARTS.includes(ct) && o.swapFactors === true ? 'xGroupColLabels' : 'xGroupLabels');
+    const xGroupNames = () => (Charts.SWAP_CHARTS.includes(ct) ? ((o.swapFactors === true ? graph.spec.colNames : graph.spec.rowNames) || [])
+      : (Array.isArray(graph.spec.groups) ? graph.spec.groups.map((g) => g.name) : [])).map(String);
+    // a label goes with its row or column group when they are dragged into another order
+    const moveLabels = (key, idx) => { if (Array.isArray(o[key])) o[key] = idx.map((oi) => (typeof o[key][oi] === 'string' ? o[key][oi] : '')); };
     // ---- second row of x-axis labels (opts.xGroupLabels, project version 30;
     // .hermes/verification/x-group-labels/decision.md). One box per group, in drawn order;
     // neighbours with the same text join under one line (Charts.xGroupSpans). No text in any box
     // removes the key, so the graph draws exactly as before.
     function xGroupControls() {
-      const names = graph.spec.groups.map((g) => String(g.name));
-      const labels = () => names.map((_, i) => (Array.isArray(o.xGroupLabels) && typeof o.xGroupLabels[i] === 'string' ? o.xGroupLabels[i] : ''));
-      const store = (list) => { if (list.some((t) => t.trim())) o.xGroupLabels = list; else delete o.xGroupLabels; };
+      const names = xGroupNames(), key = xGroupKey();
+      const labels = () => names.map((_, i) => (Array.isArray(o[key]) && typeof o[key][i] === 'string' ? o[key][i] : ''));
+      const store = (list) => { if (list.some((t) => t.trim())) o[key] = list; else delete o[key]; };
       const box = el('div', { class: 'ctrl-group xgroup-section', id: 'graph-xgroup' },
         el('label', { for: 'graph-xgroup-0' }, 'X-axis group labels'),
         el('div', { class: 'ctrl-note' }, 'A second row under the group names. Give neighbouring groups the same label to join them under one line; leave a box empty for no label.'));
@@ -4908,6 +4915,7 @@
       // remap the category index of every bracket endpoint: ca/cb (cross-category shape)
       // and legacy cat (older figures kept both endpoints in one category).
       if (o.sig) o.sig = o.sig.map((s) => { const t = Object.assign({}, s); if (t.cat != null) t.cat = inv[t.cat]; if (t.ca != null) t.ca = inv[t.ca]; if (t.cb != null) t.cb = inv[t.cb]; return t; });
+      moveLabels('xGroupLabels', idx);
       if (o.swapFactors === true) seriesStyle(idx);   // the rows are the series
       refresh();
     }
@@ -4917,6 +4925,7 @@
       graph.spec.colNames = moveArr(graph.spec.colNames, idx);
       graph.spec.cells = graph.spec.cells.map((row) => moveArr(row, idx));
       if (o.swapFactors !== true) seriesStyle(idx);
+      moveLabels('xGroupColLabels', idx);
       if (o.sig) o.sig = o.sig.map((s) => Object.assign({}, s, { ja: inv[s.ja], jb: inv[s.jb] }));
       refresh();
     }
@@ -4996,7 +5005,7 @@
     // x² / x₂ wrap the selected words in ^{…} / _{…}: drawn as superscript / subscript (Charts richLabel)
     controls.append(ctrlGroup('Y-axis label', Symbols.withScriptButtons(el('input', { id: 'graph-y-label', type: 'text', value: o.yLabel || '', oninput: (e) => { o.yLabel = e.target.value; rerender(); } }))));
     if (o.yAxis) controls.append(axisScaleControls('Y', o.yAxis, { log: true, rerender }));
-    if (Charts.XGROUP_CHARTS.includes(ct) && Array.isArray(graph.spec.groups) && graph.spec.groups.length) controls.append(xGroupControls());
+    if (Charts.XGROUP_CHARTS.includes(ct) && xGroupNames().length) controls.append(xGroupControls());
     if (ct === 'xy' || ct === 'survival') controls.append(ctrlGroup('X-axis label', Symbols.withScriptButtons(el('input', { id: 'graph-x-label', type: 'text', value: o.xLabel || '', oninput: (e) => { o.xLabel = e.target.value; rerender(); } }))));
     if (o.xAxis) controls.append(axisScaleControls('X', o.xAxis, { log: ct === 'xy', rerender }));
     destination = sections.text;
