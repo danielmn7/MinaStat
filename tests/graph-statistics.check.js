@@ -386,17 +386,19 @@ app.whenReady().then(async () => {
   g = await graphOf('g1');
   check('fixture: High is dragged to the front of the graph; each group keeps its colour and each bracket its two groups',
     J(order(g)) === J(ORDER) && J(g.spec.opts.colors) === J(COLOURS) && J(endpoints(g)) === J(['Control vs Low', 'Control vs Rescue', 'Low vs High']));
-  await click(DATA_ROW); await click('td.dcell[data-r="1"][data-c="1"]');
+  check('the drag moved the groups in the table too', J(await run(`window.StatLabApp.tables[0].columns.map((c) => c.name)`)) === J(ORDER));
+  const lowColumn = await run(`window.StatLabApp.tables[0].columns.findIndex((c) => c.name === 'Low')`);
+  await click(DATA_ROW); await click(`td.dcell[data-r="1"][data-c="${lowColumn}"]`);
   await run(`(() => { const transfer = new DataTransfer(); transfer.setData('text/plain', '14.5');
     document.querySelector('.sheet-wrap').dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true })); })()`);
-  await until(`window.StatLabApp.tables[0].rows[1][1] === '14.5'`, 'a second data edit');
+  await until(`window.StatLabApp.tables[0].rows[1][${lowColumn}] === '14.5'`, 'a second data edit');
   const LOW = [12, 14.5, 11, 14, 12, 13];
   g = await graphOf('g1');
   check('after a data edit the graph keeps the dragged order, each group with its colour and its new values',
     J(order(g)) === J(ORDER) && J(g.spec.opts.colors) === J(COLOURS) && J(g.spec.groups[2].values) === J(LOW) && J(g.spec.groups[0].values) === J(DATA.High) && look(g) === J([LOOK.title, LOOK.yLabel, LOOK.errorType, COLOURS, LOOK.showPoints]));
   check('each bracket still joins the two groups of its test, with that test’s recomputed P value', J(shownIds(g)) === J([tLow.id, mwRescue.id, tLowHigh.id]) && J(endpoints(g)) === J(['Control vs Low', 'Control vs Rescue', 'Low vs High']) &&
     near(g.spec.opts.sig[0].p, T.unpairedT(CONTROL, LOW, true).p) && near(g.spec.opts.sig[2].p, T.unpairedT(LOW, DATA.High, true).p));
-  check('a graph that was never reordered still follows the table', J(order(await graphOf(anova.graphId))) === J(NAMES) && J(order(await graphOf(tLowHigh.graphId))) === J(NAMES));
+  check('a graph that was never reordered still follows the table, which took the dragged order', J(order(await graphOf(anova.graphId))) === J(ORDER) && J(order(await graphOf(tLowHigh.graphId))) === J(ORDER));
   await click(GRAPH_ROW('g1'));
   await until(`!!document.querySelector('#graph-canvas svg')`, 'the reordered graph');
   await showStatistics('#graph-canvas svg', 'One-way ANOVA', anova.id);
@@ -406,10 +408,10 @@ app.whenReady().then(async () => {
   await click(DATA_ROW);
   await run(`(() => { const i = Array.from(document.querySelectorAll('input.colname')).find((x) => x.value === 'Control'); i.dispatchEvent(new FocusEvent('focus'));
     i.value = 'Vehicle'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await until(`window.StatLabApp.tables[0].columns[0].name === 'Vehicle'`, 'Control is renamed');
+  await until(`window.StatLabApp.tables[0].columns.some((c) => c.name === 'Vehicle')`, 'Control is renamed');
   g = await graphOf('g1');
   check('a renamed column keeps its place in the reordered graph', J(order(g)) === J(['High', 'Vehicle', 'Low', 'Rescue']) && J(g.spec.opts.colors) === J(COLOURS) &&
-    g.spec.opts.sig.every((b, k) => endpoints(g)[k].split(' vs ').sort().join() === b.name.split(' vs ').sort().join()) && J(order(await graphOf(anova.graphId))) === J(['Vehicle', 'Low', 'High', 'Rescue']));
+    g.spec.opts.sig.every((b, k) => endpoints(g)[k].split(' vs ').sort().join() === b.name.split(' vs ').sort().join()) && J(order(await graphOf(anova.graphId))) === J(['High', 'Vehicle', 'Low', 'Rescue']));
 
   // ---- deleting a result that shares a graph ----
   await click(GRAPH_ROW('g1'));

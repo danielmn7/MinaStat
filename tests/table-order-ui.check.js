@@ -4,6 +4,7 @@ require('./support/headless');
 // in the heading's menu. Every analysis goes on comparing the same groups with the same P values;
 // every graph of the table follows the table's new order (a graph's own order is replaced), each
 // group keeping its colour; a log table follows; a combined table keeps the order through Update.
+// Dragging groups into another order on a graph moves them in the table the same way.
 // Real renderer, real right-clicks and drags, isolated profile.
 // UI_EVIDENCE=<dir> writes captures of the steps.
 const assert = require('assert');
@@ -77,6 +78,32 @@ async function drag(fromExpr, toExpr, side, rows, during) {
   // The debugger's drag leaves Chromium waiting for the pointer to settle: the next press would be dropped.
   await click('#navigator .nav-head > span');
   return { started: !!data, types: data ? data.items.map((i) => i.mimeType) : [], shown };
+}
+
+// A graph's Category order lists: open the graph, open its Order menu, drag one chip onto another.
+const openGraph = async (id) => { await run(`document.querySelector('.nav-item[data-view="graph"][data-id=${J(id)}]').click()`); await until(`!!document.querySelector('#graph-canvas svg')`, 'graph ' + id); };
+const CHIP = (heading, i) => `Array.from(document.querySelectorAll('#graph-order .ctrl-group')).find((g) => { const l = g.querySelector(':scope > label'); return !!l && l.textContent === ${J(heading)}; })?.querySelectorAll('.chip')[${i}]`;
+async function dragChip(heading, from, to) {
+  await click('#graph-order-trigger');
+  await until(`document.querySelector('#graph-order').matches(':popover-open')`, 'the Order menu');
+  if (!await tag(CHIP(heading, from), 'chip-from') || !await tag(CHIP(heading, to), 'chip-to')) return false;
+  const a = await centre('#chip-from'), b = await centre('#chip-to');
+  await dbg('Input.setInterceptDrags', { enabled: true });
+  const started = new Promise((resolve) => {
+    const onMessage = (event, method, params) => { if (method === 'Input.dragIntercepted') { win.webContents.debugger.off('message', onMessage); resolve(params.data); } };
+    win.webContents.debugger.on('message', onMessage);
+    setTimeout(() => { win.webContents.debugger.off('message', onMessage); resolve(null); }, 4000);
+  });
+  await dbg('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a.x, y: a.y, button: 'none' });
+  await dbg('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...a });
+  for (let i = 1; i <= 4; i++) await dbg('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: a.x + i * 4, y: a.y + i * 3 });
+  const data = await started;
+  if (data) for (const type of ['dragEnter', 'dragOver', 'drop']) await dbg('Input.dispatchDragEvent', { type, data, ...b });
+  await dbg('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...b });
+  await dbg('Input.setInterceptDrags', { enabled: false });
+  await frames();
+  await click('#navigator .nav-head > span');
+  return !!data;
 }
 
 // ---- fixture ----
@@ -244,10 +271,36 @@ app.whenReady().then(async () => {
   check('dragging a row\'s ⠿ below another row moves it there, with the line on that row\'s lower edge', d.shown && d.shown.after &&
     J(table(s, 'tg').rowTitles.slice(0, 3)) === J(['Old', 'Female', 'Male']) && sameP(brackets(s, 'g4'), was.g4) && sameP(brackets(s, 'g6'), was.g6));
 
+  // ---- an order given on a graph is the table's order: the table takes it and every graph follows ----
+  await openGraph('g1');
+  check('a graph\'s Order menu says that dragging also moves the groups in the table', await run(`(() => { const n = document.querySelector('#graph-order-note'); return !!n && /also moves the groups in the table; every graph of the table follows/.test(n.textContent); })()`));
+  let dragged = await dragChip('Category order — drag', 3, 0);
+  await settle(`window.StatLabApp.tables[0].columns[0].name === 'D'`);
+  s = await state();
+  check('dragging a group on a graph moves it in the table too', dragged && J(names(s, 't')) === J(['D', 'B', 'A', 'C']));
+  check('every other graph of the table follows, each group keeping its colour, and the analyses keep their P values',
+    J(groupsOf(s, 'g1')) === J(['D', 'B', 'A', 'C']) && J(groupsOf(s, 'g0')) === J(['D', 'B', 'A', 'C']) && J(groupsOf(s, 'g2')) === J(['D', 'B', 'A', 'C']) &&
+    J(colourOf(s, 'g0')) === J({ D: '#dd0000', B: '#bb0000', A: '#aa0000', C: '#cc0000' }) && J(colourOf(s, 'g1')) === J({ D: '#dd0000', B: '#bb0000', A: '#aa0000', C: '#cc0000' }) &&
+    sameP(brackets(s, 'g1'), was.g1) && sameP(brackets(s, 'g2'), was.g2) && J(names(s, 'tl')) === J(['D', 'B', 'A', 'C']));
+  await openGraph('g4');
+  dragged = await dragChip('Series order — drag', 0, 2);
+  await settle(`window.StatLabApp.tables.find((t) => t.id === 'tg').groupNames[2] === 'Both'`);
+  s = await state();
+  check('dragging a series of a grouped graph moves its column group in the table, and the other grouped graphs follow',
+    dragged && J(table(s, 'tg').groupNames) === J(['Ctrl', 'Drug', 'Both']) && J(graph(s, 'g5').spec.colNames) === J(['Ctrl', 'Drug', 'Both']) &&
+    J(graph(s, 'g4').spec.opts.colors.slice(0, 3)) === J(['#110000', '#220000', '#330000']) && sameP(brackets(s, 'g4'), was.g4) && sameP(brackets(s, 'g5'), was.g5));
+  await openGraph('g4');
+  dragged = await dragChip('Row order — drag', 2, 0);
+  await settle(`window.StatLabApp.tables.find((t) => t.id === 'tg').rowTitles[0] === 'Male'`);
+  s = await state();
+  check('dragging a row of a grouped graph moves the row in the table, and the analyses keep their P values',
+    dragged && J(table(s, 'tg').rowTitles.slice(0, 3)) === J(['Male', 'Old', 'Female']) && J(graph(s, 'g6').spec.rowNames) === J(['Male', 'Old', 'Female']) &&
+    sameP(brackets(s, 'g4'), was.g4) && sameP(brackets(s, 'g6'), was.g6) && result(s, 'r6').spec.phcontrol === 1);
+
   // ---- saved with the project ----
   const saved = await run('window.StatLab.getStateJSON()');
   check('the new order is saved and comes back unchanged', await run(`window.StatLab.loadStateJSON(${J(saved)})`) && await run('window.StatLab.getStateJSON()') === saved &&
-    JSON.parse(saved).v === 30 && J(JSON.parse(saved).tables.find((t) => t.id === 'tg').groupNames) === J(['Both', 'Ctrl', 'Drug']));
+    JSON.parse(saved).v === 30 && J(JSON.parse(saved).tables.find((t) => t.id === 'tg').groupNames) === J(['Ctrl', 'Drug', 'Both']));
 
   check('no page errors', errors.length === 0);
   console.log(pass + ' table order checks passed');

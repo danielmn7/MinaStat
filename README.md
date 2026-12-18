@@ -155,7 +155,8 @@ The grid behaves like a spreadsheet:
 - **Type** to start editing a cell; **Enter/Tab/arrows** to move; **Delete** clears the selection.
 - **Drag a heading by its ⠿ handle** to move a group (a Grouped table's column groups and rows too),
   or right-click its name for **Move left / Move right** (**Move up / Move down** for rows). The
-  table's graphs follow the new order; analyses go on comparing the same groups.
+  table's graphs follow the new order; analyses go on comparing the same groups. Dragging groups into
+  another order on a graph moves them in the table too.
 - **⤓ CSV** saves a data table, or every table of a result, as a .csv file for Excel or R
   (UTF-8, exact P values where the sheet prints `< 0.0001` or `> 0.9999`).
 

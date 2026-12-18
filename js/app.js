@@ -1505,14 +1505,68 @@
     if (!canMoveGroups(table, axis)) return false;
     const n = axisLength(table, axis);
     if (!(Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to >= 0 && from < n && to < n) || from === to) return false;
+    return reorderTableGroups(table, axis, moveOrder(n, from, to));
+  }
+  // Any new order of the axis (idx[newPlace] = oldPlace): a move in the table, or the order given on a graph
+  // (graphOrderToTable). Everything that names places is moved once, with the whole order.
+  function reorderTableGroups(table, axis, idx) {
+    if (!canMoveGroups(table, axis) || idx.length !== axisLength(table, axis) || idx.every((oi, k) => oi === k)) return false;
     const tables = [table].concat(LT.childrenOf(App.tables, table.id)), ids = new Set(tables.map((t) => t.id));
     if (axis === 'column') tables.forEach((t) => App.results.forEach((r) => { if (r.tableId === t.id) bindColumns(t, r); }));
-    else moveGroupPlaces(table, axis, moveOrder(n, from, to));
-    keepCombinedOrder(table, axis, from, to);
-    tables.forEach((t) => { if (axis === 'column') t.moveColumn(from, to); else if (axis === 'group') t.moveGroup(from, to); else t.moveRow(from, to); });
+    else moveGroupPlaces(table, axis, idx);
+    keepCombinedOrder(table, axis, idx);
+    tables.forEach((t) => permuteTable(t, axis, idx));
     if (axis === 'column') keepPairDirection(tables);
     followTableOrder(table, axis, ids);
     tableChanged(table, true);
+    return true;
+  }
+  // The table's own lists in the new order, one move at a time. Rows without a title are named by their place,
+  // so every row in the stretch that changes is given its name first (moveRow then names none by a passing place).
+  function permuteTable(t, axis, idx) {
+    if (axis === 'row' && t.type === 'grouped') {
+      const changed = idx.map((oi, k) => (oi !== k ? k : -1)).filter((k) => k >= 0);
+      while (t.rowTitles.length < t.rows.length) t.rowTitles.push('');
+      if (changed.length) for (let ri = changed[0]; ri <= changed[changed.length - 1]; ri++) if (!String(t.rowTitles[ri] == null ? '' : t.rowTitles[ri]).trim()) t.rowTitles[ri] = 'Row ' + (ri + 1);
+    }
+    const cur = idx.map((_, k) => k); // the original place of the item now at each place
+    idx.forEach((want, k) => {
+      const at = cur.indexOf(want);
+      if (at === k || at < 0) return;
+      if (axis === 'column') t.moveColumn(at, k); else if (axis === 'group') t.moveGroup(at, k); else t.moveRow(at, k);
+      cur.splice(k, 0, cur.splice(at, 1)[0]);
+    });
+  }
+  // An order given on a graph (its Category order lists, or the graph itself) is
+  // the table's order (the user's choice): the table takes it and every graph of the table follows.
+  // `gidx` is the graph's new order (gidx[newPlace] = oldPlace) of its groups ('column'), rows ('row') or
+  // series ('group'), as stored (the table's arrangement, also while the graph's factors are swapped). The
+  // groups the graph shows take, in its new order, the places they hold in the table; the others (empty
+  // columns, rows without data) stay where they are. A log table's graph orders its original. Returns false
+  // when the table cannot take it (an XY or Survival table): the graph alone is then reordered, as before.
+  function graphOrderToTable(graph, axis, gidx) {
+    let table = tableById(graph.tableId);
+    table = logParent(table) || table;
+    if (!canMoveGroups(table, axis)) return false;
+    const s = graph.spec, list = axis === 'column' ? s.groups : axis === 'group' ? s.colNames : s.rowNames;
+    if (!Array.isArray(list) || gidx.length !== list.length) return false;
+    const nameOf = (x) => String(x && typeof x === 'object' ? x.name : x);
+    const items = axis === 'column' ? table.columns.map((c, i) => [i, String(c.name)]).filter(([i]) => table.numColumn(i).length > 0)
+      : axis === 'group' ? table.groupNames.map((g, i) => [i, String(g)])
+        : (() => { const sg = table.subcolumnGrid(), cm = table.cellsMatrix(); return sg.rowIndex.map((ri, k) => [ri, String(cm.rowNames[k])]); })();
+    // names told apart by occurrence, as followOrder does
+    const keyed = (names) => { const seen = new Map(); return names.map((nm) => { const k = (seen.get(nm) || 0) + 1; seen.set(nm, k); return nm + '\u0000' + k; }); };
+    const placeOf = new Map(keyed(items.map((x) => x[1])).map((k, i) => [k, items[i][0]]));
+    const shown = keyed(gidx.map((oi) => nameOf(list[oi]))).filter((k) => placeOf.has(k));
+    if (shown.length < 2) return false;
+    const slots = shown.map((k) => placeOf.get(k)).sort((a, b) => a - b);
+    const idx = Array.from({ length: axisLength(table, axis) }, (_, k) => k);
+    shown.forEach((k, j) => { idx[slots[j]] = placeOf.get(k); });
+    if (!reorderTableGroups(table, axis, idx)) {
+      // the table already has that order: the graph had one of its own, and now follows the table again
+      followTableOrder(table, axis, new Set([table.id].concat(LT.childrenOf(App.tables, table.id).map((k) => k.id))));
+      tableChanged(table, true);
+    }
     return true;
   }
   // The places a Grouped table's saved analyses name, moved with their groups or rows (idx[newPlace] =
@@ -1566,7 +1620,7 @@
   // groups, the added groups or added rows of a Grouped one). Moving one of those takes the record along, so
   // Update from sources keeps the new order and does not list the move as edits. A table whose groups or
   // rows were added or removed by hand since is left as it is: its Update asks first, as for any edit.
-  function keepCombinedOrder(table, axis, from, to) {
+  function keepCombinedOrder(table, axis, idx) {
     const rec = table.combinedFrom, keyed = rec && ({ side: 'column', addGroups: 'group', addRows: 'row' })[rec.arrangement];
     if (!keyed || keyed !== axis) return;
     let built;
@@ -1574,8 +1628,9 @@
     const keys = (rec.arrangement === 'side' ? built.columns : built.parts || []).map((c) => c.key);
     const dataRows = axis === 'row' ? table.subcolumnGrid().rowIndex : null;
     const count = axis === 'column' ? table.columns.length : axis === 'group' ? table.groupNames.length : dataRows.length;
-    if (!keys.length || count !== keys.length || Math.max(from, to) >= keys.length || (dataRows && !dataRows.every((ri, k) => ri === k))) return;
-    rec.order = moveOrder(keys.length, from, to).map((k) => keys[k]);
+    // the order must keep the rows past the combined ones where they are
+    if (!keys.length || count !== keys.length || idx.slice(keys.length).some((oi, k) => oi !== keys.length + k) || (dataRows && !dataRows.every((ri, k) => ri === k))) return;
+    rec.order = idx.slice(0, keys.length).map((k) => keys[k]);
   }
   // Every graph of these tables in the table's new order for the factor that moved (see moveTableGroup).
   function followTableOrder(table, axis, ids) {
@@ -5017,7 +5072,9 @@
     // ---- category reordering (persists to spec; remaps significance brackets) ----
     const refresh = () => { saveState(); renderContent(); };
     // The author's drag on the graph: its groups, or the rows or series of a grouped graph (below).
-    function reorderGroups(from, to) { moveGraphGroups(graph, moveOrder(graph.spec.groups.length, from, to)); refresh(); }
+    // The table takes the order and every graph of the table follows (graphOrderToTable); a graph whose table
+    // cannot take it is reordered alone.
+    function reorderGroups(from, to) { const idx = moveOrder(graph.spec.groups.length, from, to); if (!graphOrderToTable(graph, 'column', idx)) { moveGraphGroups(graph, idx); refresh(); } }
     // A grouped graph's second-row labels: its rows' (opts.xGroupLabels), or its column groups'
     // (opts.xGroupColLabels) while its factors are swapped, so each factor keeps its own through a swap.
     const xGroupKey = () => (Charts.SWAP_CHARTS.includes(ct) && o.swapFactors === true ? 'xGroupColLabels' : 'xGroupLabels');
@@ -5068,8 +5125,8 @@
       sync();
       return box;
     }
-    function reorderRows(from, to) { moveGraphRows(graph, moveOrder(graph.spec.rowNames.length, from, to)); refresh(); }
-    function reorderSeries(from, to) { moveGraphSeries(graph, moveOrder(graph.spec.colNames.length, from, to)); refresh(); }
+    function reorderRows(from, to) { const idx = moveOrder(graph.spec.rowNames.length, from, to); if (!graphOrderToTable(graph, 'row', idx)) { moveGraphRows(graph, idx); refresh(); } }
+    function reorderSeries(from, to) { const idx = moveOrder(graph.spec.colNames.length, from, to); if (!graphOrderToTable(graph, 'group', idx)) { moveGraphSeries(graph, idx); refresh(); } }
     if (['bar', 'dot', 'box'].includes(ct)) enableCatDrag(canvas, reorderGroups);
     enableChartTooltip(canvas);
     if (['dot', 'bar', 'xy'].includes(ct)) enablePointSymbolEdit(canvas, graph, ct, refresh);
@@ -5327,6 +5384,9 @@
         : [['Row order — drag', rowList], ['Series order — drag', colList]];
       lists.forEach(([label, list]) => { if (list) controls.append(ctrlGroup(label, list)); });
     }
+    const orderTable = tableById(graph.tableId), movesTable = canMoveGroups(logParent(orderTable) || orderTable, ['grouped', 'grouped-line'].includes(ct) ? 'group' : 'column');
+    sections.order.children.length && movesTable && controls.append(el('div', { class: 'ctrl-note', id: 'graph-order-note' },
+      'Dragging here or on the graph also moves the groups in the table' + (logParent(orderTable) ? ' it was made from' : '') + '; every graph of the table follows.'));
     // Compact ribbon: the original controls stay the source of truth; quick buttons
     // activate their events, and secondary settings live in bounded popovers.
     const typeGroup = sections.chart.querySelector('.ctrl-group');

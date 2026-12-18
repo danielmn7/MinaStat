@@ -510,8 +510,8 @@ cases.analysisEdits = async () => {
   await until(`JSON.parse(window.StatLab.getStateJSON()).graphs[0].spec.groups[0].name === 'Treatment'`, 'categories reordered');
   const moved = (await graph0()).spec;
   const xOf = (name) => `Array.from(document.querySelectorAll('#graph-canvas svg text')).find((t) => t.textContent === ${J(name)}).getBoundingClientRect().x`;
-  ok('Order popup drag reorders categories and remaps their options', moved.groups.map((g) => g.name).join() === 'Treatment,Control' &&
-    moved.opts.sig[0].i === 1 && moved.opts.sig[0].j === 0 && moved.opts.markers[1] === 'square' && styled.colors[0] === moved.opts.colors[1]);
+  ok('Order popup drag reorders categories, in the table too, and remaps their options', moved.groups.map((g) => g.name).join() === 'Treatment,Control' &&
+    J(await run(`window.StatLabApp.tables[0].columns.map((c) => c.name)`)) === J(['Treatment', 'Control']) && moved.opts.markers[1] === 'square' && styled.colors[0] === moved.opts.colors[1]);
   ok('reordered categories are drawn in their new order', await run(`${xOf('Treatment')} < ${xOf('Control')}`));
   // More: Duplicate closes its menu and creates the copy; source stays an icon button.
   ok('graph actions are compact icons with accessible names', await run(`(() => {
@@ -1211,16 +1211,22 @@ cases.analysisGroupedEdits = async () => {
   grouped.rows = [['4','5','6','7','8','9'], ['6','7','8','12','13','14']]; grouped.ensureRows(4);
   await analysedGraph(grouped, 'Two-way ANOVA');
   await fixedErrorRange();
-  const research = await researchState();
   const original = (await graph0()).spec;
   ok('Grouped fixture has real cell comparisons to remap', original.opts.sig.length > 0 && original.opts.sig.some((s) => s.on) &&
     await drawn(`!!s.querySelector('path.sig-annotation')`));
+  // The same comparisons, each with its P value (equal to rounding: the sums run in another order). A comparison is
+  // its row and its two groups, named in the table's order ("Day 7: WT vs Mutant" becomes "Day 7: Mutant vs WT").
+  const pairKey = (name) => { const m = /^(.*: )?(.+) vs (.+)$/.exec(name); return m ? (m[1] || '') + [m[2], m[3]].sort().join(' | ') : name; };
+  const was = (spec, s) => spec.opts.sig.find((x) => pairKey(x.name) === pairKey(s.name));
+  const sameBrackets = (a, b) => a.opts.sig.length === b.opts.sig.length && a.opts.sig.every((s) => { const o = was(b, s); return !!o && s.on === o.on && Math.abs(s.p - o.p) <= 1e-9 * (1 + Math.abs(o.p)); });
+  const ends = (spec, s) => [spec.colNames[s.ja], spec.colNames[s.jb]].sort().join();
   await openMenu('order'); await drag(chip('Row order — drag', 0), chip('Row order — drag', 1));
   const rows = (await graph0()).spec;
-  ok('Grouped row drag remaps both comparison endpoints', rows.rowNames.join() === 'Day 7,Day 0' && J(rows.cells) === J([...original.cells].reverse()) &&
-    await researchState() === research &&
-    rows.opts.sig.every((s, i) => s.ca === 1 - original.opts.sig[i].ca && s.cb === 1 - original.opts.sig[i].cb) &&
+  ok('Grouped row drag moves the rows in the table too and remaps both comparison endpoints', rows.rowNames.join() === 'Day 7,Day 0' && J(rows.cells) === J([...original.cells].reverse()) &&
+    J((await state()).tables[0].rowTitles.slice(0, 2)) === J(['Day 7', 'Day 0']) && sameBrackets(rows, original) &&
+    rows.opts.sig.every((s) => s.ca === 1 - was(original, s).ca && s.cb === 1 - was(original, s).cb) &&
     await drawn(`Array.from(s.querySelectorAll('text')).filter((t) => ['Day 0','Day 7'].includes(t.textContent)).map((t) => t.textContent).join() === 'Day 7,Day 0'`));
+  const research = await researchState(); // the table now holds the dragged row order
   for (const type of ['grouped', 'grouped-line']) {
     if (type === 'grouped-line') await click('#graph-type-grouped-line');
     await openMenu('chart');
@@ -1244,15 +1250,16 @@ cases.analysisGroupedEdits = async () => {
     const before = (await graph0()).spec;
     await openMenu('order'); await drag(chip('Series order — drag', 0), chip('Series order — drag', 1));
     const moved = (await graph0()).spec;
-    ok(type + ' series drag remaps cells colors and comparisons', moved.colNames.join() === 'Mutant,WT' &&
-      await researchState() === research &&
+    ok(type + ' series drag moves the column groups in the table too and remaps cells colors and comparisons', moved.colNames.join() === 'Mutant,WT' &&
+      J((await state()).tables[0].groupNames) === J(['Mutant', 'WT']) &&
       moved.cells.every((row, i) => J(row) === J([before.cells[i][1], before.cells[i][0]])) && J(moved.opts.colors) === J([...before.opts.colors].reverse()) &&
-      before.opts.sig.length > 0 && before.opts.sig.every((s, i) => moved.opts.sig[i].ja === 1 - s.ja && moved.opts.sig[i].jb === 1 - s.jb) &&
+      before.opts.sig.length > 0 && sameBrackets(moved, before) && moved.opts.sig.every((s) => ends(moved, s) === ends(before, was(before, s))) &&
       await drawn(`Array.from(s.querySelectorAll('.chart-legend text')).map((t) => t.textContent).join() === 'Mutant,WT'`));
     await reopenGraph(type + ' edits');
     // Return to the original series order for the next family, through the same UI.
     await openMenu('order'); await drag(chip('Series order — drag', 0), chip('Series order — drag', 1));
-    ok(type + ' reverse series drag restores the original specification', J((await graph0()).spec) === J(before) &&
+    const sorted = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
+    ok(type + ' reverse series drag restores the original specification', sorted((await graph0()).spec) === sorted(before) &&
       await researchState() === research && await drawn(`Array.from(s.querySelectorAll('.chart-legend text')).map((t) => t.textContent).join() === 'WT,Mutant'`));
   }
 };
