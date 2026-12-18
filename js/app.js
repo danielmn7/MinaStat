@@ -907,15 +907,18 @@
         onchange: (e) => { const orig = e.target.dataset.orig; if (orig != null && orig !== col.name) { propagateColumnRename(table, orig, col.name, ci); saveState(); } },
         ondblclick: (e) => e.target.select() });
       headerNameKeys(nameInput);
+      const movable = canMoveGroups(table, 'column') && table.columns.length > 1;
       if (!ro) nameInput.addEventListener('contextmenu', (e) => {
         e.preventDefault(); e.stopPropagation();
         const items = [{ label: '✎ Rename', onClick: () => { nameInput.focus(); nameInput.select(); } }];
+        if (movable) items.push({ sep: true }, ...moveGroupItems(table, 'column', ci));
         if (table.columns.length > 1) items.push({ sep: true }, { label: '🗑 Delete column', danger: true, onClick: () => { if (confirm('Delete column "' + col.name + '"?')) { table.removeColumn(ci); tableChanged(table, true); } } });
         showContextMenu(e.clientX, e.clientY, items);
       });
       const colhead = el('div', { class: 'colhead' }, nameInput);
       if (roleLabel) colhead.append(el('div', { class: 'colrole' }, roleLabel));
-      const th = el('th', {}, colhead);
+      const th = el('th', { class: movable ? 'has-grip' : null }, colhead);
+      if (movable) { th.append(groupGrip(table, 'column', ci)); groupDropTarget(th, table, 'column', ci); }
       if (table.columns.length > 1 && !ro) {
         th.append(el('button', { class: 'coldel', title: 'Delete this column', tabindex: '-1',
           onclick: () => { if (confirm('Delete column "' + col.name + '"?')) { table.removeColumn(ci); tableChanged(table, true); } } }, '×'));
@@ -938,13 +941,16 @@
         onchange: (e) => { const orig = e.target.dataset.orig; if (orig != null && orig !== table.groupNames[gi]) { propagateGroupedRename(table, orig, table.groupNames[gi]); saveState(); } },
         ondblclick: (e) => e.target.select() });
       headerNameKeys(gInput);
+      const movable = canMoveGroups(table, 'group');
       if (!ro) gInput.addEventListener('contextmenu', (e) => {
         e.preventDefault(); e.stopPropagation();
         const items = [{ label: '✎ Rename', onClick: () => { gInput.focus(); gInput.select(); } }];
+        if (movable) items.push({ sep: true }, ...moveGroupItems(table, 'group', gi));
         if (g > 2) items.push({ sep: true }, { label: '🗑 Delete group', danger: true, onClick: () => { if (confirm('Delete group "' + table.groupNames[gi] + '"?')) { shiftGroupPlaces(table, gi); table.removeGroup(gi); tableChanged(table, true); } } });
         showContextMenu(e.clientX, e.clientY, items);
       });
-      const th = el('th', { colspan: n, style: 'text-align:center' }, gInput);
+      const th = el('th', { colspan: n, style: 'text-align:center', class: movable ? 'has-grip' : null }, gInput);
+      if (movable) { th.append(groupGrip(table, 'group', gi)); groupDropTarget(th, table, 'group', gi); }
       if (g > 2 && !ro) {
         th.append(el('button', { class: 'coldel', title: 'Delete this group', tabindex: '-1',
           onclick: () => { if (confirm('Delete group "' + gn + '"?')) { shiftGroupPlaces(table, gi); table.removeGroup(gi); tableChanged(table, true); } } }, '×'));
@@ -973,8 +979,15 @@
       const tr = el('tr');
       tr.append(el('td', { class: 'rowhead' }, String(ri + 1)));
       if (grouped) {
-        tr.append(el('td', { class: 'cat rowtitle' },
-          el('input', { class: 'titleinput', value: table.rowTitles[ri] || '', placeholder: 'Row ' + (ri + 1), readonly: ro ? true : null, oninput: ro ? null : (e) => { table.rowTitles[ri] = e.target.value; tableChanged(table); } })));
+        const movable = canMoveGroups(table, 'row') && table.rows.length > 1;
+        const titleInput = el('input', { class: 'titleinput', value: table.rowTitles[ri] || '', placeholder: 'Row ' + (ri + 1), readonly: ro ? true : null, oninput: ro ? null : (e) => { table.rowTitles[ri] = e.target.value; tableChanged(table); } });
+        const cell = el('td', { class: 'cat rowtitle' + (movable ? ' has-grip' : '') }, titleInput);
+        if (movable) {
+          cell.prepend(groupGrip(table, 'row', ri));
+          groupDropTarget(cell, table, 'row', ri);
+          titleInput.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); showContextMenu(e.clientX, e.clientY, moveGroupItems(table, 'row', ri)); });
+        }
+        tr.append(cell);
       }
       if (firstCol < 0) {
         tr.append(el('td', { class: 'dcell sampleid', 'data-r': ri, 'data-c': -1 }, el('div', { class: 'cellval' }, table.getSampleId(ri))));
@@ -1474,6 +1487,169 @@
       if (Array.isArray(s.colComparisons)) s.colComparisons = s.colComparisons.map((c) => (Array.isArray(c) ? [at(c[0]), c[1], c[2]] : c));
     });
     LT.childrenOf(App.tables, table.id).forEach((k) => shiftGroupPlaces(k, gone));
+  }
+  // ---------- moving a group to another place in its table ----------
+  // A Column table's columns ('column'), a Grouped table's column groups ('group') or rows ('row').
+  // XY and Survival tables give their columns roles by place, and a log table follows its original,
+  // so neither offers it. Nothing new is saved: the table's lists are simply in the new order.
+  // - Every analysis goes on comparing the same groups: a Column table's follow their column ids
+  //   (syncColumnPlaces, keepPairDirection); the places a Grouped table's store are moved (moveGroupPlaces).
+  // - Every graph of the table and of its log tables follows the table's new order for the factor that
+  //   moved, each group keeping its colour, symbol, brackets and labels (followTableOrder). The user
+  //   chose this over keeping an order given on the graph.
+  // - A combined table's record takes the new order, so Update from sources keeps it (keepCombinedOrder).
+  const MOVE_AXES = { column: ['column'], grouped: ['group', 'row'] };
+  function canMoveGroups(table, axis) { return !!table && !logParent(table) && (MOVE_AXES[table.type] || []).includes(axis); }
+  function axisLength(table, axis) { return axis === 'column' ? table.columns.length : axis === 'group' ? table.groupNames.length : table.rows.length; }
+  function moveTableGroup(table, axis, from, to) {
+    if (!canMoveGroups(table, axis)) return false;
+    const n = axisLength(table, axis);
+    if (!(Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to >= 0 && from < n && to < n) || from === to) return false;
+    const tables = [table].concat(LT.childrenOf(App.tables, table.id)), ids = new Set(tables.map((t) => t.id));
+    if (axis === 'column') tables.forEach((t) => App.results.forEach((r) => { if (r.tableId === t.id) bindColumns(t, r); }));
+    else moveGroupPlaces(table, axis, moveOrder(n, from, to));
+    keepCombinedOrder(table, axis, from, to);
+    tables.forEach((t) => { if (axis === 'column') t.moveColumn(from, to); else if (axis === 'group') t.moveGroup(from, to); else t.moveRow(from, to); });
+    if (axis === 'column') keepPairDirection(tables);
+    followTableOrder(table, axis, ids);
+    tableChanged(table, true);
+    return true;
+  }
+  // The places a Grouped table's saved analyses name, moved with their groups or rows (idx[newPlace] =
+  // oldPlace along `axis`; call before the table moves). Multiple t tests store column groups by place and
+  // rows by sheet row (spec.comparisons [row, group, group], spec.colComparisons [group, row, row]); a list
+  // left at its default (every row, the first two groups; every group, the first two rows with data) is
+  // written out first when those two move, so the analysis goes on comparing the same ones. A two-way
+  // ANOVA's Dunnett control is a column group, a row with data or a cell (row-major), by direction.
+  function moveGroupPlaces(table, axis, idx) {
+    const inv = []; idx.forEach((oi, np) => { inv[oi] = np; });
+    const dataRows = table.subcolumnGrid().rowIndex, nG = table.groupNames.length;
+    const grp = (j) => (axis === 'group' && Number.isInteger(j) && j >= 0 && j < nG ? inv[j] : j);
+    const row = (ri) => (axis === 'row' && Number.isInteger(ri) && ri >= 0 && ri < inv.length ? inv[ri] : ri);
+    // where place k among the rows with data goes among them
+    const after = dataRows.map(row).sort((a, b) => a - b);
+    const dataPlace = (k) => (Number.isInteger(k) && k >= 0 && k < dataRows.length ? after.indexOf(row(dataRows[k])) : k);
+    App.results.forEach((r) => {
+      const s = r.spec;
+      if (r.tableId !== table.id || !s) return;
+      if (s.kind === 'multi-t') {
+        const dir = multiTDirection(s);
+        if (!Array.isArray(s.comparisons) && dir !== 'rowsWithinCol' && (grp(0) !== 0 || grp(1) !== 1)) s.comparisons = dataRows.map((ri) => [ri, 0, 1]);
+        if (!Array.isArray(s.colComparisons) && dir !== 'colsWithinRow' && dataRows.length >= 2 && (dataPlace(0) !== 0 || dataPlace(1) !== 1)) s.colComparisons = table.groupNames.map((g, j) => [j, dataRows[0], dataRows[1]]);
+        if (Array.isArray(s.comparisons)) s.comparisons = s.comparisons.map((c) => (Array.isArray(c) ? [row(c[0]), grp(c[1]), grp(c[2])] : c));
+        if (Array.isArray(s.colComparisons)) s.colComparisons = s.colComparisons.map((c) => (Array.isArray(c) ? [grp(c[0]), row(c[1]), row(c[2])] : c));
+      }
+      if (s.kind === 'twoway' && s.phmethod === 'dunnett' && !TWO_WAY_BOTH.has(s.phdir)) {
+        const was = Number.isInteger(+s.phcontrol) ? +s.phcontrol : 0, dir = s.phdir || 'colsWithinRow';
+        const now = dir === 'rowsWithinCol' || dir === 'rowMeans' ? dataPlace(was)
+          : dir === 'cells' ? dataPlace(Math.floor(was / nG)) * nG + grp(was % nG) : grp(was);
+        if (now !== was) s.phcontrol = now;
+      }
+    });
+    LT.childrenOf(App.tables, table.id).forEach((k) => moveGroupPlaces(k, axis, idx));
+  }
+  // An unpaired t test of a two-column table names no pair and tests its columns in table order. When the
+  // move swaps them it is given them by place, so it goes on testing the same difference (and a one-tailed
+  // test the same direction). Other two-group tests get this from syncColumnPlaces.
+  function keepPairDirection(tables) {
+    tables.forEach((t) => {
+      const cols = dataColumns(t);
+      if (cols.length !== 2) return;
+      App.results.forEach((r) => {
+        if (r.tableId !== t.id || !r.spec || r.spec.kind !== 'unpaired-t' || Array.isArray(r.spec.pair) || !r.cols || !Array.isArray(r.cols.pair)) return;
+        const now = r.cols.pair.map((id) => cols.findIndex((c) => c.id === id));
+        if (now[0] === 1 && now[1] === 0) r.spec.pair = now;
+      });
+    });
+  }
+  // A combined table's record orders the groups its arrangement adds (combinedFrom.order: a Column table's
+  // groups, the added groups or added rows of a Grouped one). Moving one of those takes the record along, so
+  // Update from sources keeps the new order and does not list the move as edits. A table whose groups or
+  // rows were added or removed by hand since is left as it is: its Update asks first, as for any edit.
+  function keepCombinedOrder(table, axis, from, to) {
+    const rec = table.combinedFrom, keyed = rec && ({ side: 'column', addGroups: 'group', addRows: 'row' })[rec.arrangement];
+    if (!keyed || keyed !== axis) return;
+    let built;
+    try { built = CombineData.build(rec, rec.sources); } catch (err) { return; }
+    const keys = (rec.arrangement === 'side' ? built.columns : built.parts || []).map((c) => c.key);
+    const dataRows = axis === 'row' ? table.subcolumnGrid().rowIndex : null;
+    const count = axis === 'column' ? table.columns.length : axis === 'group' ? table.groupNames.length : dataRows.length;
+    if (!keys.length || count !== keys.length || Math.max(from, to) >= keys.length || (dataRows && !dataRows.every((ri, k) => ri === k))) return;
+    rec.order = moveOrder(keys.length, from, to).map((k) => keys[k]);
+  }
+  // Every graph of these tables in the table's new order for the factor that moved (see moveTableGroup).
+  function followTableOrder(table, axis, ids) {
+    const target = (axis === 'column' ? table.groups().map((g) => g.name) : axis === 'group' ? table.groupNames : table.cellsMatrix().rowNames).map(String);
+    App.graphs.forEach((graph) => {
+      const s = graph.spec;
+      if (!s || !(ids.has(graph.tableId) || shownResults(graph).some((r) => ids.has(r.tableId)))) return;
+      const list = axis === 'column' ? s.groups : axis === 'group' ? s.colNames : s.rowNames;
+      if (!Array.isArray(list)) return;
+      if (axis === 'group' && !(Array.isArray(s.cells) && s.cells.every((r) => Array.isArray(r) && r.length === list.length))) return;
+      if (axis === 'row' && !(Array.isArray(s.cells) && s.cells.length === list.length)) return;
+      const idx = followOrder(list.map((x) => String(x && typeof x === 'object' ? x.name : x)), target);
+      if (idx.every((oi, k) => oi === k)) return;
+      if (axis === 'column') moveGraphGroups(graph, idx); else if (axis === 'group') moveGraphSeries(graph, idx); else moveGraphRows(graph, idx);
+    });
+  }
+  // The order that puts the names `was` in the order of `now`: idx[newPlace] = oldPlace. A name used twice
+  // is matched by occurrence; a name `now` does not have keeps its place after the others.
+  function followOrder(was, now) {
+    const key = (counts, name) => { const k = (counts.get(name) || 0) + 1; counts.set(name, k); return name + '\u0000' + k; };
+    const at = new Map(), seen = new Map(), count = new Map();
+    now.forEach((name, i) => at.set(key(seen, name), i));
+    return was.map((name, i) => { const k = at.get(key(count, name)); return [k == null ? now.length + i : k, i]; })
+      .sort((a, b) => a[0] - b[0]).map((p) => p[1]);
+  }
+  // A heading's Move left / Move right (Move up / Move down for a Grouped table's rows).
+  function moveGroupItems(table, axis, i) {
+    const n = axisLength(table, axis), word = axis === 'row' ? 'row' : axis === 'group' ? 'group' : 'column';
+    const item = (d, label) => { const edge = i + d < 0 || i + d >= n; return { label, disabled: edge, title: edge ? 'This is the ' + (d < 0 ? 'first ' : 'last ') + word + '.' : null, onClick: () => moveTableGroup(table, axis, i, i + d) }; };
+    return axis === 'row' ? [item(-1, '↑ Move up'), item(1, '↓ Move down')] : [item(-1, '← Move left'), item(1, '→ Move right')];
+  }
+  // ⠿ at the top left of a movable heading (beside a Grouped table's row title for rows): drag it onto
+  // another heading of the same table and kind, and a line shows where it will go. Drags of other kinds
+  // (the sidebar's) carry other types and are not taken here.
+  const GROUP_DRAG = 'application/x-statlab-group';
+  let groupDrag = null; // { tableId, axis, from } while a grip is dragged
+  function groupGrip(table, axis, index) {
+    const rows = axis === 'row';
+    const tip = rows ? 'Move row: drag it up or down to a new place; the table and its graphs show the rows in the new order. Right-click the row title for Move up / Move down.'
+      : 'Move ' + (axis === 'group' ? 'group' : 'column') + ': drag it left or right to a new place; the table and its graphs show the groups in the new order. Right-click the name for Move left / Move right.';
+    const grip = el('span', { class: 'group-grip', draggable: 'true', 'data-ui-tip': tip, 'aria-label': rows ? 'Move row' : 'Move group', 'data-axis': axis, 'data-index': String(index) }, '⠿');
+    grip.addEventListener('dragstart', (e) => {
+      groupDrag = { tableId: table.id, axis, from: index };
+      e.dataTransfer.setData(GROUP_DRAG, axis + ':' + index);
+      e.dataTransfer.effectAllowed = 'move';
+      const cell = grip.closest('th, td');
+      if (cell) { e.dataTransfer.setDragImage(cell, 12, 12); cell.classList.add('group-dragging'); }
+    });
+    grip.addEventListener('dragend', () => { groupDrag = null; clearGroupDrop(); });
+    return grip;
+  }
+  function clearGroupDrop() {
+    document.querySelectorAll('.group-drop-before, .group-drop-after, .group-dragging').forEach((n) => n.classList.remove('group-drop-before', 'group-drop-after', 'group-dragging'));
+  }
+  function groupDropTarget(cell, table, axis, index) {
+    const ours = (e) => !!groupDrag && groupDrag.tableId === table.id && groupDrag.axis === axis && Array.from(e.dataTransfer.types).includes(GROUP_DRAG);
+    const after = (e) => { const b = cell.getBoundingClientRect(); return axis === 'row' ? e.clientY > b.top + b.height / 2 : e.clientX > b.left + b.width / 2; };
+    cell.addEventListener('dragover', (e) => {
+      if (!ours(e)) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      const side = after(e) ? 'group-drop-after' : 'group-drop-before';
+      if (!cell.classList.contains(side)) {
+        document.querySelectorAll('.group-drop-before, .group-drop-after').forEach((n) => n.classList.remove('group-drop-before', 'group-drop-after'));
+        cell.classList.add(side);
+      }
+    });
+    cell.addEventListener('dragleave', (e) => { if (!cell.contains(e.relatedTarget)) cell.classList.remove('group-drop-before', 'group-drop-after'); });
+    cell.addEventListener('drop', (e) => {
+      if (!ours(e)) return;
+      e.preventDefault();
+      const from = groupDrag.from, at = index + (after(e) ? 1 : 0), to = at > from ? at - 1 : at;
+      groupDrag = null; clearGroupDrop();
+      if (to !== from) moveTableGroup(table, axis, from, to);
+    });
   }
   // What a two-way "control" can be for each comparison direction; the cell list is
   // row-major, matching the engine's cell index (row * columns + column).
@@ -4840,29 +5016,13 @@
 
     // ---- category reordering (persists to spec; remaps significance brackets) ----
     const refresh = () => { saveState(); renderContent(); };
-    const moveArr = (arr, idx) => idx.map((oi) => arr[oi]);
-    // Per-series symbols are stored only as far as the last chosen one, so moving them must not
-    // pad the list with empty entries: dragging an item there and back restores the same options.
-    // Entries past the moved ones (a grouped graph keeps the other factor's for a swap back) stay put.
-    const moveMarkers = (arr, idx) => { const out = moveArr(arr, idx).concat(arr.slice(idx.length)); while (out.length && out[out.length - 1] == null) out.pop(); return out; };
-    function reorderGroups(from, to) {
-      const idx = moveOrder(graph.spec.groups.length, from, to), inv = []; idx.forEach((oi, np) => (inv[oi] = np));
-      graph.spec.groups = moveArr(graph.spec.groups, idx);
-      if (Array.isArray(o.colors)) o.colors = moveArr(o.colors, idx);
-      if (Array.isArray(o.markers)) o.markers = moveMarkers(o.markers, idx);
-      if (o.pointMarkers) o.pointMarkers = remapPointGroups(o.pointMarkers, inv);
-      if (o.sig) o.sig = o.sig.map((s) => Object.assign({}, s, { i: inv[s.i], j: inv[s.j] }));
-      // a second-row label goes with its group
-      if (Array.isArray(o.xGroupLabels)) o.xGroupLabels = idx.map((oi) => (typeof o.xGroupLabels[oi] === 'string' ? o.xGroupLabels[oi] : ''));
-      refresh();
-    }
+    // The author's drag on the graph: its groups, or the rows or series of a grouped graph (below).
+    function reorderGroups(from, to) { moveGraphGroups(graph, moveOrder(graph.spec.groups.length, from, to)); refresh(); }
     // A grouped graph's second-row labels: its rows' (opts.xGroupLabels), or its column groups'
     // (opts.xGroupColLabels) while its factors are swapped, so each factor keeps its own through a swap.
     const xGroupKey = () => (Charts.SWAP_CHARTS.includes(ct) && o.swapFactors === true ? 'xGroupColLabels' : 'xGroupLabels');
     const xGroupNames = () => (Charts.SWAP_CHARTS.includes(ct) ? ((o.swapFactors === true ? graph.spec.colNames : graph.spec.rowNames) || [])
       : (Array.isArray(graph.spec.groups) ? graph.spec.groups.map((g) => g.name) : [])).map(String);
-    // a label goes with its row or column group when they are dragged into another order
-    const moveLabels = (key, idx) => { if (Array.isArray(o[key])) o[key] = idx.map((oi) => (typeof o[key][oi] === 'string' ? o[key][oi] : '')); };
     // ---- second row of x-axis labels (opts.xGroupLabels, project version 30;
     // .hermes/verification/x-group-labels/decision.md). One box per group, in drawn order;
     // neighbours with the same text join under one line (Charts.xGroupSpans). No text in any box
@@ -4908,32 +5068,8 @@
       sync();
       return box;
     }
-    function reorderRows(from, to) {
-      const idx = moveOrder(graph.spec.rowNames.length, from, to), inv = []; idx.forEach((oi, np) => (inv[oi] = np));
-      graph.spec.rowNames = moveArr(graph.spec.rowNames, idx);
-      graph.spec.cells = moveArr(graph.spec.cells, idx);
-      // remap the category index of every bracket endpoint: ca/cb (cross-category shape)
-      // and legacy cat (older figures kept both endpoints in one category).
-      if (o.sig) o.sig = o.sig.map((s) => { const t = Object.assign({}, s); if (t.cat != null) t.cat = inv[t.cat]; if (t.ca != null) t.ca = inv[t.ca]; if (t.cb != null) t.cb = inv[t.cb]; return t; });
-      moveLabels('xGroupLabels', idx);
-      if (o.swapFactors === true) seriesStyle(idx);   // the rows are the series
-      refresh();
-    }
-    // The column groups: the series, unless the graph's factors are swapped.
-    function reorderSeries(from, to) {
-      const idx = moveOrder(graph.spec.colNames.length, from, to), inv = []; idx.forEach((oi, np) => (inv[oi] = np));
-      graph.spec.colNames = moveArr(graph.spec.colNames, idx);
-      graph.spec.cells = graph.spec.cells.map((row) => moveArr(row, idx));
-      if (o.swapFactors !== true) seriesStyle(idx);
-      moveLabels('xGroupColLabels', idx);
-      if (o.sig) o.sig = o.sig.map((s) => Object.assign({}, s, { ja: inv[s.ja], jb: inv[s.jb] }));
-      refresh();
-    }
-    // Colours and symbols belong to the drawn series by position, so they move with them.
-    function seriesStyle(idx) {
-      if (Array.isArray(o.colors)) o.colors = moveArr(o.colors, idx).concat(o.colors.slice(idx.length));
-      if (Array.isArray(o.markers)) o.markers = moveMarkers(o.markers, idx);
-    }
+    function reorderRows(from, to) { moveGraphRows(graph, moveOrder(graph.spec.rowNames.length, from, to)); refresh(); }
+    function reorderSeries(from, to) { moveGraphSeries(graph, moveOrder(graph.spec.colNames.length, from, to)); refresh(); }
     if (['bar', 'dot', 'box'].includes(ct)) enableCatDrag(canvas, reorderGroups);
     enableChartTooltip(canvas);
     if (['dot', 'bar', 'xy'].includes(ct)) enablePointSymbolEdit(canvas, graph, ct, refresh);
@@ -5419,6 +5555,51 @@
     stepI.min = '0';
     kids.push(el('div', { class: 'range-row axis-step' }, el('span', {}, 'Tick interval'), stepI));
     return ctrlGroup(dim + '-axis scale', el('div', { class: 'axis-ctrls' }, ...kids));
+  }
+  // ---------- moving a graph's groups ----------
+  // idx[newPlace] = oldPlace: the author's drag on the graph, or the table's new order, which every graph of
+  // the table follows (moveTableGroup). Colours, symbols, per-point symbols, brackets and second-row labels
+  // are stored by place, so they move with their groups.
+  const moveArr = (arr, idx) => idx.map((oi) => arr[oi]);
+  // Per-series symbols are stored only as far as the last chosen one, so moving them must not
+  // pad the list with empty entries: dragging an item there and back restores the same options.
+  // Entries past the moved ones (a grouped graph keeps the other factor's for a swap back) stay put.
+  const moveMarkers = (arr, idx) => { const out = moveArr(arr, idx).concat(arr.slice(idx.length)); while (out.length && out[out.length - 1] == null) out.pop(); return out; };
+  const inverseOrder = (idx) => { const inv = []; idx.forEach((oi, np) => (inv[oi] = np)); return inv; };
+  // a label goes with its row or column group when they are moved into another order
+  const moveLabelList = (o, key, idx) => { if (Array.isArray(o[key])) o[key] = idx.map((oi) => (typeof o[key][oi] === 'string' ? o[key][oi] : '')); };
+  function moveGraphGroups(graph, idx) {
+    const o = graph.spec.opts || {}, inv = inverseOrder(idx);
+    graph.spec.groups = moveArr(graph.spec.groups, idx);
+    if (Array.isArray(o.colors)) o.colors = moveArr(o.colors, idx);
+    if (Array.isArray(o.markers)) o.markers = moveMarkers(o.markers, idx);
+    if (o.pointMarkers) o.pointMarkers = remapPointGroups(o.pointMarkers, inv);
+    if (o.sig) o.sig = o.sig.map((s) => Object.assign({}, s, { i: inv[s.i], j: inv[s.j] }));
+    moveLabelList(o, 'xGroupLabels', idx); // a second-row label goes with its group
+  }
+  function moveGraphRows(graph, idx) {
+    const o = graph.spec.opts || {}, inv = inverseOrder(idx);
+    graph.spec.rowNames = moveArr(graph.spec.rowNames, idx);
+    graph.spec.cells = moveArr(graph.spec.cells, idx);
+    // remap the category index of every bracket endpoint: ca/cb (cross-category shape)
+    // and legacy cat (older figures kept both endpoints in one category).
+    if (o.sig) o.sig = o.sig.map((s) => { const t = Object.assign({}, s); if (t.cat != null) t.cat = inv[t.cat]; if (t.ca != null) t.ca = inv[t.ca]; if (t.cb != null) t.cb = inv[t.cb]; return t; });
+    moveLabelList(o, 'xGroupLabels', idx);
+    if (o.swapFactors === true) moveSeriesStyle(o, idx);   // the rows are the series
+  }
+  // The column groups: the series, unless the graph's factors are swapped.
+  function moveGraphSeries(graph, idx) {
+    const o = graph.spec.opts || {}, inv = inverseOrder(idx);
+    graph.spec.colNames = moveArr(graph.spec.colNames, idx);
+    graph.spec.cells = graph.spec.cells.map((row) => moveArr(row, idx));
+    if (o.swapFactors !== true) moveSeriesStyle(o, idx);
+    moveLabelList(o, 'xGroupColLabels', idx);
+    if (o.sig) o.sig = o.sig.map((s) => Object.assign({}, s, { ja: inv[s.ja], jb: inv[s.jb] }));
+  }
+  // Colours and symbols belong to the drawn series by position, so they move with them.
+  function moveSeriesStyle(o, idx) {
+    if (Array.isArray(o.colors)) o.colors = moveArr(o.colors, idx).concat(o.colors.slice(idx.length));
+    if (Array.isArray(o.markers)) o.markers = moveMarkers(o.markers, idx);
   }
   // new index order after moving item from→to
   function moveOrder(n, from, to) { const idx = []; for (let i = 0; i < n; i++) idx.push(i); const x = idx.splice(from, 1)[0]; idx.splice(to, 0, x); return idx; }

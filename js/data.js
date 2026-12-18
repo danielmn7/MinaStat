@@ -36,6 +36,27 @@ const DataLib = (function () {
       this.groupNames.splice(i, 1);
       this.rows.forEach((r) => r.splice(i * this.nsub, this.nsub));
     }
+    // Move column group `from` to place `to`, with its replicate subcolumns.
+    moveGroup(from, to) {
+      const g = this.groupNames.length, n = this.nsub;
+      if (!placesIn(g, from, to)) return;
+      moveItem(this.groupNames, from, to);
+      this.rows = this.rows.map((r) => {
+        const blocks = Array.from({ length: g }, (_, gi) => Array.from({ length: n }, (_, s) => (r[gi * n + s] == null ? '' : r[gi * n + s])));
+        moveItem(blocks, from, to);
+        return blocks.flat().concat(r.slice(g * n));
+      });
+    }
+    // Move row `from` (a level of the row factor) to place `to`, with its title. A row without a title is
+    // named by its place ("Row 3"), so the rows that change place are given the names they had.
+    moveRow(from, to) {
+      const n = this.rows.length;
+      if (this.type !== 'grouped' || !placesIn(n, from, to)) return;
+      while (this.rowTitles.length < n) this.rowTitles.push('');
+      for (let ri = Math.min(from, to); ri <= Math.max(from, to); ri++) if (!String(this.rowTitles[ri] == null ? '' : this.rowTitles[ri]).trim()) this.rowTitles[ri] = 'Row ' + (ri + 1);
+      moveItem(this.rowTitles, from, to);
+      moveItem(this.rows, from, to);
+    }
     addReplicate() {
       const g = this.groupNames.length, old = this.nsub;
       this.rows = this.rows.map((row) => { const nr = []; for (let gi = 0; gi < g; gi++) { for (let s = 0; s < old; s++) nr.push(row[gi * old + s]); nr.push(''); } return nr; });
@@ -153,6 +174,14 @@ const DataLib = (function () {
       // reassign XY/survival roles by position
       this.columns.forEach((c, idx) => { c.role = roleFor(this.type, idx); });
     }
+    // Move column `from` to place `to` (a Column table's group), with its values and its id.
+    moveColumn(from, to) {
+      const n = this.columns.length;
+      if (!placesIn(n, from, to)) return;
+      moveItem(this.columns, from, to);
+      this.rows.forEach((r) => { while (r.length < n) r.push(''); moveItem(r, from, to); });
+      this.columns.forEach((c, idx) => { c.role = roleFor(this.type, idx); });
+    }
     addRow() {
       if (this.type === 'grouped') { this.rows.push(new Array(this.width()).fill('')); this.rowTitles.push('Row ' + this.rows.length); }
       else {
@@ -208,6 +237,10 @@ const DataLib = (function () {
       return out;
     }
   }
+
+  // Two different places of a list of n items, and moving an item from one to the other.
+  const placesIn = (n, from, to) => Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to >= 0 && from < n && to < n && from !== to;
+  function moveItem(list, from, to) { const x = list.splice(from, 1)[0]; list.splice(to, 0, x); }
 
   function roleFor(type, i) {
     if (type === 'xy') return i === 0 ? 'x' : 'y';

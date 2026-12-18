@@ -153,6 +153,9 @@ The grid behaves like a spreadsheet:
 - **Ctrl+Shift+V** pastes **transposed** (rows↔columns), or use the **⇄ Transpose**
   button to flip data that's already in the grid.
 - **Type** to start editing a cell; **Enter/Tab/arrows** to move; **Delete** clears the selection.
+- **Drag a heading by its ⠿ handle** to move a group (a Grouped table's column groups and rows too),
+  or right-click its name for **Move left / Move right** (**Move up / Move down** for rows). The
+  table's graphs follow the new order; analyses go on comparing the same groups.
 - **⤓ CSV** saves a data table, or every table of a result, as a .csv file for Excel or R
   (UTF-8, exact P values where the sheet prints `< 0.0001` or `> 0.9999`).
 
