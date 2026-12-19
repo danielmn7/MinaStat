@@ -6,7 +6,7 @@ Runs locally — no accounts, no data leaves your machine.
 MinaStat was called **StatLab** up to version 1.3.0. Projects made with StatLab open as
 they are, and project files keep the `.statlab` extension.
 
-![MinaStat](https://img.shields.io/badge/status-ready-0d9488) ![Electron](https://img.shields.io/badge/desktop-Electron-2563eb)
+![MinaStat](https://img.shields.io/badge/status-ready-0d9488) ![Electron](https://img.shields.io/badge/desktop-Electron-2563eb) [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25427139.svg)](https://doi.org/10.5281/zenodo.25427139)
 
 ## Download & install
 
@@ -52,11 +52,13 @@ No install/build step required to try it in a browser instead — see
 ## How to cite
 
 If MinaStat's statistics or graphs appear in published work, cite the version you used.
-Every release is archived on Zenodo with a DOI of its own; the DOI is shown on the
-[release page](https://github.com/danielmn7/MinaStat/releases) and on the Zenodo record.
+Every release is archived on Zenodo with a DOI of its own, shown on its
+[Zenodo record](https://doi.org/10.5281/zenodo.25427139). The DOI
+[10.5281/zenodo.25427139](https://doi.org/10.5281/zenodo.25427139) stands for all versions
+and always leads to the latest one; cite the DOI of the version you used.
 
 > Minassian, D. (2026). *MinaStat: scientific statistics and graphs* (Version 1.5.0)
-> [Computer software]. Zenodo.
+> [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25427140
 
 GitHub's **Cite this repository** button gives the same reference in APA and BibTeX form
 (it reads [`CITATION.cff`](CITATION.cff)). The version is shown in the installer's name and
