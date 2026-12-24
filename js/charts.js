@@ -72,8 +72,13 @@ const Charts = (function (FigureSVG) {
   const isMarker = (v) => MARKERS.some(([id]) => id === v);
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const sizeOf = (v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
-  function cleanStoredSpec(spec) {
-    if (!isObj(spec)) return spec;
+  // A copy of what the file holds, without any `__proto__` key: Object.assign would take one as the copy's
+  // prototype, and settings inherited from it would skip every check below.
+  const ownData = (v) => (Array.isArray(v) ? v.map(ownData)
+    : isObj(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== '__proto__').map(([k, x]) => [k, ownData(x)])) : v);
+  function cleanStoredSpec(stored) {
+    if (!isObj(stored)) return stored;
+    const spec = ownData(stored);
     const out = Object.assign({}, spec);
     if (Array.isArray(spec.curves)) {
       out.curves = spec.curves.map((c) => {

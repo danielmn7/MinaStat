@@ -101,4 +101,19 @@ check('even a graph that skipped the check draws only its chart: every value is 
   }
 });
 
+check('a __proto__ key in the file hides no setting from the check', () => {
+  const bad = JSON.stringify(NOT_A_COLOR);
+  const read = (text) => Charts.cleanStoredSpec(deepFreeze(JSON.parse(text)));
+  // Around the whole of opts: the graph keeps no settings from it.
+  const outer = read(`{"chartType":"bar","__proto__":{"opts":{"pointColor":${bad},"marker":"<x>"},"curves":[{"color":${bad}}]}}`);
+  assert.strictEqual(outer.opts, undefined);
+  assert.strictEqual(outer.curves, undefined);
+  // Inside opts: each value is checked as if it were written there directly.
+  const inner = read(`{"chartType":"bar","opts":{"colors":["#123456"],"__proto__":{"pointColor":${bad},"marker":"<x>","width":"wide","barBorder":"x"}}}`);
+  assert.deepStrictEqual(Object.keys(inner.opts), ['colors']);
+  for (const key of ['pointColor', 'marker', 'width', 'barBorder']) assert.strictEqual(inner.opts[key], undefined, key);
+  for (const o of [outer, inner, inner.opts]) assert.strictEqual(Object.getPrototypeOf(o), Object.prototype);
+  assert.ok(!JSON.stringify([outer, inner]).includes('__proto__'));
+});
+
 console.log(`\n${pass} graph settings checks passed`);
