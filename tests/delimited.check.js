@@ -84,6 +84,18 @@ check('comma-separated lines whose quotes close on the same line read exactly as
   }
 });
 
+check('a quote inside a comma-separated cell (an inch mark) ends with its line, as before', () => {
+  for (const text of ['a,12"\nb,14"', 'Screen,15.6"\nPhone,6.1"\nTablet,11"', 'x"y,1\n2,z"w', '12",x"y\n"q",3"']) {
+    assert.deepStrictEqual(rows(text), before(text), JSON.stringify(text));
+  }
+  assert.deepStrictEqual(rows('a,12"\n"Drug A\n10 mg",5'), [['a', '12'], ['Drug A 10 mg', '5']]);
+  const cell = () => pick(['1', 'a b', '12"', 'x"y', '"q"', '"x,y"', '', '"say ""hi"""', '7"5']);
+  for (let k = 0; k < 3000; k++) {
+    const text = Array.from({ length: 1 + Math.floor(rand() * 4) }, () => Array.from({ length: 1 + Math.floor(rand() * 4) }, cell).join(',')).join('\n');
+    assert.deepStrictEqual(rows(text), before(text), JSON.stringify(text));
+  }
+});
+
 check('quotes that are never closed read exactly as before', () => {
   for (const text of ['5" screen\t3\n"open\t4', 'a,"b\nc,d', '"x\ty\n1\t2', 'n;"m\n1;2']) assert.deepStrictEqual(rows(text), before(text), JSON.stringify(text));
 });

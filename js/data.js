@@ -316,21 +316,23 @@ const DataLib = (function () {
     }).filter((part) => part !== '').join(' ').trim();
   }
   // Comma-separated text read whole: quotes work as in splitLine, and a line break inside quotes stays in its
-  // cell. null when a quote is still open at the end.
+  // cell when the quote began the cell. A quote inside a cell (12" for inches) ends with its line, as before, so two
+  // such cells never pull the lines between them into one cell. null when a cell's opening quote is never closed.
   function csvRows(text) {
-    const rows = []; let row = [], cur = '', q = false;
+    const rows = []; let row = [], cur = '', q = false, began = false;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];
+      if (q && ch === '\n' && !began) q = false; // and the line break ends the cell and the row below
       if (q) {
         if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
         else if (ch === '"') q = false;
         else cur += ch;
-      } else if (ch === '"') q = true;
+      } else if (ch === '"') { q = true; began = cur.trim() === ''; }
       else if (ch === ',') { row.push(cellText(cur)); cur = ''; }
       else if (ch === '\n') { row.push(cellText(cur)); rows.push(row); row = []; cur = ''; }
       else cur += ch;
     }
-    if (q) return null;
+    if (q && began) return null;
     row.push(cellText(cur)); rows.push(row);
     return rows;
   }
