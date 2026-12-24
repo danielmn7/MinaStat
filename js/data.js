@@ -261,7 +261,12 @@ const DataLib = (function () {
   // copies or saves them. A line break inside a cell becomes a space, as a cell holds one line. Text without
   // quotes, and text whose quotes are not closed, is read as before: line by line, each line at the separator.
   function parseDelimited(text) {
-    text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/, '');
+    text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    // Line breaks at the end are dropped, counted by hand: /\n+$/ is tried again from every line break of a long run
+    // of blank lines in the middle, so its time grows with the square of the run.
+    let end = text.length;
+    while (end > 0 && text[end - 1] === '\n') end--;
+    text = text.slice(0, end);
     if (!text.trim()) return { rows: [] };
     const lines = text.split('\n');
     const delim = detectDelimiter(lines);
@@ -298,7 +303,18 @@ const DataLib = (function () {
     return out;
   }
   // A finished cell, trimmed; line breaks (only a quoted cell has them) and the spaces around them become one space.
-  const cellText = (cur) => cur.replace(/ *\n[\n ]*/g, ' ').trim();
+  // Split and trimmed by hand: a pattern such as / *\n/ is tried again from every space of a run that has no line
+  // break after it, so its time grows with the square of the run, and a file of a few megabytes would freeze the app.
+  function cellText(cur) {
+    if (!cur.includes('\n')) return cur.trim();
+    const parts = cur.split('\n'), last = parts.length - 1;
+    return parts.map((part, i) => {
+      let a = 0, b = part.length;
+      if (i > 0) while (a < b && part[a] === ' ') a++;
+      if (i < last) while (b > a && part[b - 1] === ' ') b--;
+      return part.slice(a, b);
+    }).filter((part) => part !== '').join(' ').trim();
+  }
   // Comma-separated text read whole: quotes work as in splitLine, and a line break inside quotes stays in its
   // cell. null when a quote is still open at the end.
   function csvRows(text) {

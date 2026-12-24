@@ -88,6 +88,28 @@ check('quotes that are never closed read exactly as before', () => {
   for (const text of ['5" screen\t3\n"open\t4', 'a,"b\nc,d', '"x\ty\n1\t2', 'n;"m\n1;2']) assert.deepStrictEqual(rows(text), before(text), JSON.stringify(text));
 });
 
+check('line breaks in a quoted cell, and the spaces around them, become one space', () => {
+  // The first reading of such cells, a pattern that is fine on short cells.
+  const oneLine = (s) => s.replace(/ *\n[\n ]*/g, ' ').trim();
+  for (const [head, letters] of [['1\t', ['a', 'b', ' ', ' ', '\n', '\n', '\t']], ['1,', ['a', 'b', ' ', ' ', '\n', '\n']], ['1;', ['a', ' ', ' ', '\n', '\n']]]) {
+    for (let k = 0; k < 2000; k++) {
+      const content = Array.from({ length: Math.floor(rand() * 16) }, () => pick(letters)).join('');
+      assert.deepStrictEqual(rows(head + '"' + content + '"'), [['1', oneLine(content)]], JSON.stringify(head + content));
+    }
+  }
+});
+
+check('a long run of spaces in a cell, or of blank lines, is read in well under a second', () => {
+  const spaces = ' '.repeat(100000), breaks = '\n'.repeat(100000);
+  const t0 = process.hrtime.bigint();
+  const plain = rows('x\t"q"\n' + spaces + 'y\t1'), quoted = rows('x,"' + spaces + 'y\nz"'), blank = rows('a\t1\n' + breaks + 'b\t2\n\n');
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.deepStrictEqual(plain, [['x', 'q'], ['y', '1']]);
+  assert.deepStrictEqual(quoted, [['x', 'y z']]);
+  assert.deepStrictEqual([blank.length, blank[0], blank[1], blank[blank.length - 1]], [100002, ['a', '1'], ['', ''], ['b', '2']]);
+  assert.ok(ms < 1000, `took ${Math.round(ms)} ms`);
+});
+
 check('in tab- and semicolon-separated text a quote inside a cell is just a character', () => {
   assert.deepStrictEqual(rows('5" screen\t3\n12"\t4'), [['5" screen', '3'], ['12"', '4']]);
   assert.deepStrictEqual(rows('a"b;c\n1;2'), [['a"b', 'c'], ['1', '2']]);
