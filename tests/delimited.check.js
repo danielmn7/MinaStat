@@ -111,14 +111,17 @@ check('line breaks in a quoted cell, and the spaces around them, become one spac
   }
 });
 
-check('a long run of spaces in a cell, or of blank lines, is read in well under a second', () => {
+check('a long run of spaces in a cell, of blank lines, or of quotes after spaces, is read in well under a second', () => {
   const spaces = ' '.repeat(100000), breaks = '\n'.repeat(100000);
+  const quotes = 'a,' + ' '.repeat(200000) + 'x' + '"y'.repeat(40000) + '"';
   const t0 = process.hrtime.bigint();
   const plain = rows('x\t"q"\n' + spaces + 'y\t1'), quoted = rows('x,"' + spaces + 'y\nz"'), blank = rows('a\t1\n' + breaks + 'b\t2\n\n');
+  const many = rows(quotes);
   const ms = Number(process.hrtime.bigint() - t0) / 1e6;
   assert.deepStrictEqual(plain, [['x', 'q'], ['y', '1']]);
   assert.deepStrictEqual(quoted, [['x', 'y z']]);
   assert.deepStrictEqual([blank.length, blank[0], blank[1], blank[blank.length - 1]], [100002, ['a', '1'], ['', ''], ['b', '2']]);
+  assert.deepStrictEqual(many, before(quotes));
   assert.ok(ms < 1000, `took ${Math.round(ms)} ms`);
 });
 

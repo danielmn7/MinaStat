@@ -319,21 +319,24 @@ const DataLib = (function () {
   // cell when the quote began the cell. A quote inside a cell (12" for inches) ends with its line, as before, so two
   // such cells never pull the lines between them into one cell. null when a cell's opening quote is never closed.
   function csvRows(text) {
-    const rows = []; let row = [], cur = '', q = false, began = false;
+    // blank: the cell so far holds only white space. Kept as the cell grows, so that a quote never reads the cell again.
+    const rows = []; let row = [], cur = '', q = false, began = false, blank = true;
+    const add = (s) => { cur += s; if (blank && s.trim() !== '') blank = false; };
+    const endCell = () => { row.push(cellText(cur)); cur = ''; blank = true; };
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];
       if (q && ch === '\n' && !began) q = false; // and the line break ends the cell and the row below
       if (q) {
-        if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
+        if (ch === '"' && text[i + 1] === '"') { add('"'); i++; }
         else if (ch === '"') q = false;
-        else cur += ch;
-      } else if (ch === '"') { q = true; began = cur.trim() === ''; }
-      else if (ch === ',') { row.push(cellText(cur)); cur = ''; }
-      else if (ch === '\n') { row.push(cellText(cur)); rows.push(row); row = []; cur = ''; }
-      else cur += ch;
+        else add(ch);
+      } else if (ch === '"') { q = true; began = blank; }
+      else if (ch === ',') endCell();
+      else if (ch === '\n') { endCell(); rows.push(row); row = []; }
+      else add(ch);
     }
     if (q && began) return null;
-    row.push(cellText(cur)); rows.push(row);
+    endCell(); rows.push(row);
     return rows;
   }
   // Tab- or semicolon-separated text read whole: a cell that starts with a quote runs to the quote before the
