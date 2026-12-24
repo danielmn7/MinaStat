@@ -12,7 +12,7 @@ they are, and project files keep the `.statlab` extension.
 
 **Windows:** download the installer from the
 [**latest release**](https://github.com/danielmn7/MinaStat/releases/latest) —
-grab `MinaStat-Setup-1.5.0.exe`, double-click it, and follow the prompts (it adds
+grab `MinaStat-Setup-1.5.1.exe`, double-click it, and follow the prompts (it adds
 Start Menu + desktop shortcuts and lets you pick the install folder). No Node,
 npm, or accounts required.
 
@@ -57,8 +57,8 @@ Every release is archived on Zenodo with a DOI of its own, shown on its
 [10.5281/zenodo.25427139](https://doi.org/10.5281/zenodo.25427139) stands for all versions
 and always leads to the latest one; cite the DOI of the version you used.
 
-> Minassian, D. (2026). *MinaStat: scientific statistics and graphs* (Version 1.5.0)
-> [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25427140
+> Minassian, D. (2026). *MinaStat: scientific statistics and graphs* (Version 1.5.1)
+> [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25427139
 
 GitHub's **Cite this repository** button gives the same reference in APA and BibTeX form
 (it reads [`CITATION.cff`](CITATION.cff)). The version is shown in the installer's name and
@@ -82,7 +82,7 @@ npm run dist       # current platform (mac .dmg / linux AppImage)
 ```
 
 This writes to `dist/`:
-- **`dist/MinaStat-Setup-1.5.0.exe`** — the installer (double-click to install; adds
+- **`dist/MinaStat-Setup-1.5.1.exe`** — the installer (double-click to install; adds
   Start Menu + desktop shortcuts, lets you pick the install folder).
 - **`dist/win-unpacked/MinaStat.exe`** — a portable build that runs without installing.
 

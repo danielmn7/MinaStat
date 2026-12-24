@@ -1,6 +1,6 @@
 {
   "name": "minastat",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "MinaStat — Scientific statistics & figures (desktop app)",
   "main": "electron/main.js",
   "scripts": {

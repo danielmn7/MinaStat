@@ -14,8 +14,8 @@ authors:
   - family-names: Minassian
     given-names: Daniel
     orcid: "https://orcid.org/0000-0002-6343-0695"
-version: 1.5.0
-date-released: 2026-12-19
+version: 1.5.1
+date-released: 2026-12-24
 doi: 10.5281/zenodo.25427139
 repository-code: "https://github.com/danielmn7/MinaStat"
 url: "https://github.com/danielmn7/MinaStat"
