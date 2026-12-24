@@ -257,12 +257,16 @@ const DataLib = (function () {
   }
 
   // ---------- clipboard / CSV parsing ----------
+  // A quoted cell may hold the separator, a doubled quote or a line break: Excel quotes such cells when it
+  // copies or saves them. A line break inside a cell becomes a space, as a cell holds one line. Text without
+  // quotes, and text whose quotes are not closed, is read as before: line by line, each line at the separator.
   function parseDelimited(text) {
     text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n+$/, '');
     if (!text.trim()) return { rows: [] };
     const lines = text.split('\n');
     const delim = detectDelimiter(lines);
-    const rows = lines.map((line) => splitLine(line, delim));
+    const quoted = text.includes('"') ? (delim === ',' ? csvRows(text) : quotedFieldRows(text, delim)) : null;
+    const rows = quoted || lines.map((line) => splitLine(line, delim));
     const maxCols = Math.max(...rows.map((r) => r.length));
     rows.forEach((r) => { while (r.length < maxCols) r.push(''); });
     return { rows, delim };
@@ -292,6 +296,53 @@ const DataLib = (function () {
     }
     out.push(cur.trim());
     return out;
+  }
+  // A finished cell, trimmed; line breaks (only a quoted cell has them) and the spaces around them become one space.
+  const cellText = (cur) => cur.replace(/ *\n[\n ]*/g, ' ').trim();
+  // Comma-separated text read whole: quotes work as in splitLine, and a line break inside quotes stays in its
+  // cell. null when a quote is still open at the end.
+  function csvRows(text) {
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) {
+        if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
+        else if (ch === '"') q = false;
+        else cur += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === ',') { row.push(cellText(cur)); cur = ''; }
+      else if (ch === '\n') { row.push(cellText(cur)); rows.push(row); row = []; cur = ''; }
+      else cur += ch;
+    }
+    if (q) return null;
+    row.push(cellText(cur)); rows.push(row);
+    return rows;
+  }
+  // Tab- or semicolon-separated text read whole: a cell that starts with a quote runs to the quote before the
+  // separator, a line break or the end (spaces may follow it), and "" in it is one quote. Any other quote is
+  // just a character, as before. null when a quoted cell is never closed.
+  function quotedFieldRows(text, delim) {
+    const rows = [], n = text.length; let row = [], i = 0;
+    const endsCell = (k) => { while (text[k] === ' ') k++; return k === n || text[k] === delim || text[k] === '\n' ? k : -1; };
+    for (;;) {
+      let cur = '';
+      if (text[i] === '"') {
+        let j = i + 1, close = -1;
+        while (j < n) {
+          if (text[j] === '"' && text[j + 1] === '"') { cur += '"'; j += 2; continue; }
+          if (text[j] === '"' && (close = endsCell(j + 1)) >= 0) break;
+          cur += text[j++];
+        }
+        if (close < 0) return null;
+        i = close;
+      } else {
+        while (i < n && text[i] !== delim && text[i] !== '\n') cur += text[i++];
+      }
+      row.push(cellText(cur));
+      if (i >= n) { rows.push(row); return rows; }
+      if (text[i] === '\n') { rows.push(row); row = []; }
+      i++;
+    }
   }
 
   function looksLikeHeader(row) {
