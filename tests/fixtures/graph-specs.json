@@ -1,0 +1,59 @@
+{
+  "_about": "One graph spec per chart type, in the shapes js/app.js builds (graphSpec, xySpec, the survival and grouped analysis branches, and a paired t test). Used by tests/graph-settings.check.js.",
+  "bar": {
+    "chartType": "bar",
+    "groups": [{ "name": "Control", "values": [10, 12, 11, 13, 9] }, { "name": "Treated", "values": [18, 20, 17, 21, 19] }],
+    "opts": { "title": "IL-6", "yLabel": "IL-6 (pg/mL)", "errorType": "sem", "sig": [{ "i": 0, "j": 1, "p": 0.00004, "on": true }] }
+  },
+  "dot": {
+    "chartType": "dot",
+    "groups": [{ "name": "Sham", "values": [2, 3, 4, 3] }, { "name": "MI", "values": [5, 6, 7, 6] }, { "name": "MI + drug", "values": [4, 4, 5, 5] }],
+    "opts": { "title": "Fibrosis", "yLabel": "Area (%)", "errorType": "sd" }
+  },
+  "box": {
+    "chartType": "box",
+    "groups": [{ "name": "WT", "values": [5, 6, 7, 6, 5] }, { "name": "KO", "values": [9, 8, 10, 9, 11] }],
+    "opts": { "title": "TNF", "yLabel": "TNF (pg/mL)", "errorType": "sem" }
+  },
+  "paired": {
+    "chartType": "paired",
+    "groups": [{ "name": "Pre", "values": [120, 132, 125, 140] }, { "name": "Post", "values": [115, 128, 120, 138] }],
+    "opts": { "errorType": "sem", "title": "Blood pressure", "yLabel": "Value", "labelA": "Pre", "labelB": "Post", "colA": ["120", "132", "125", "140"], "colB": ["115", "128", "120", "138"], "rowIds": ["m1", "m2", "m3", "m4"] }
+  },
+  "xy": {
+    "chartType": "xy",
+    "xs": [1, 2, 3, 4, 5],
+    "ys": [2.1, 3.9, 6.2, 7.8, 10.1],
+    "regression": { "slope": 2, "intercept": 0.02, "r2": 0.998 },
+    "pointIds": ["a", "b", "c", "d", "e"],
+    "opts": { "title": "Dose", "xLabel": "Dose (mg/kg)", "yLabel": "Response", "annotation": "Y = 2.000X + 0.020" }
+  },
+  "survival": {
+    "chartType": "survival",
+    "curves": [
+      { "name": "Placebo", "steps": [{ "time": 0, "S": 1 }, { "time": 5, "S": 0.75 }, { "time": 9, "S": 0.5 }], "censorTimes": [7], "n0": 4 },
+      { "name": "Drug", "steps": [{ "time": 0, "S": 1 }, { "time": 8, "S": 0.75 }], "censorTimes": [10, 12], "n0": 4 }
+    ],
+    "opts": { "title": "Survival", "xLabel": "Time", "yLabel": "Percent survival", "percent": true, "atRisk": true, "showCI": false }
+  },
+  "grouped": {
+    "chartType": "grouped",
+    "rowNames": ["Day 0", "Day 7"],
+    "colNames": ["WT", "KO"],
+    "cells": [[[1, 2, 3], [2, 3, 4]], [[3, 4, 5], [5, 6, 7]]],
+    "opts": { "title": "Weight", "yLabel": "Value", "errorType": "sem", "sig": [{ "ca": 0, "ja": 0, "cb": 0, "jb": 1, "p": 0.01, "on": true }], "sigNote": "Sidak's multiple comparisons" }
+  },
+  "grouped-line": {
+    "chartType": "grouped-line",
+    "rowNames": ["Day 0", "Day 7", "Day 14"],
+    "colNames": ["WT", "KO", "KO + rescue"],
+    "cells": [[[1, 2, 3], [2, 3, 4], [1, 2, 2]], [[3, 4, 5], [5, 6, 7], [4, 4, 5]], [[4, 5, 6], [7, 8, 9], [5, 6, 6]]],
+    "opts": { "title": "Growth", "yLabel": "Value", "errorType": "sem" }
+  },
+  "unavailable": {
+    "chartType": "bar",
+    "groups": [{ "name": "Control", "values": [10] }, { "name": "Treated", "values": [18, 20] }],
+    "unavailable": "Linked analysis unavailable: a group has fewer than two values.",
+    "opts": { "title": "Broken", "errorType": "sem", "sig": [] }
+  }
+}

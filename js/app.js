@@ -6297,7 +6297,8 @@
     App.counter = s.counter || 1;
     App.navPicked.clear();
     App.tables = (s.tables || []).map(D.fromJSON);
-    App.graphs = (s.graphs || []).map((g) => Object.assign({ id: g.id, name: g.name, tableId: g.tableId, resultId: g.resultId, spec: g.spec }, alsoShown(g) ? { alsoResultIds: alsoShown(g) } : {}, hasStyleLog(g) ? { styleLog: g.styleLog } : {}));
+    // Colours, symbols and sizes are checked here, before anything is drawn (Charts.cleanStoredSpec).
+    App.graphs = (s.graphs || []).map((g) => Object.assign({ id: g.id, name: g.name, tableId: g.tableId, resultId: g.resultId, spec: Charts.cleanStoredSpec(g.spec) }, alsoShown(g) ? { alsoResultIds: alsoShown(g) } : {}, hasStyleLog(g) ? { styleLog: g.styleLog } : {}));
     // Figure and image records are carried as they were saved (js/nav-figures.js): tables are filed under
     // figures and nothing else in them changes. An image record that could not name a stored file is dropped.
     App.figures = immutable(NavFigures.number(structuredClone((s.figures || []).filter((f) => f && typeof f === 'object' && !Array.isArray(f) && f.id != null))));

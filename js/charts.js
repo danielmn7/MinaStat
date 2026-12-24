@@ -63,6 +63,56 @@ const Charts = (function (FigureSVG) {
   // ---- point markers (per-series symbol shapes) ----
   // Shape ids used by the figure "Point symbols" control.
   const MARKERS = [['circle', '● Circle'], ['square', '■ Square'], ['triangle', '▲ Triangle'], ['diamond', '◆ Diamond'], ['cross', '✕ Cross']];
+
+  // ---- settings read from a project file ----
+  // A graph's colours, symbols and sizes, checked before anything is drawn: colours in the # form
+  // (the only one MinaStat has ever saved), symbols by name, sizes as numbers. A value that is none
+  // of these is dropped, so the graph uses its default there; every other setting stays as saved.
+  const isColor = (v) => typeof v === 'string' && /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(v);
+  const isMarker = (v) => MARKERS.some(([id]) => id === v);
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const sizeOf = (v) => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
+  function cleanStoredSpec(spec) {
+    if (!isObj(spec)) return spec;
+    const out = Object.assign({}, spec);
+    if (Array.isArray(spec.curves)) {
+      out.curves = spec.curves.map((c) => {
+        if (!isObj(c) || c.color == null || isColor(c.color)) return c;
+        const { color, ...rest } = c;
+        return rest;
+      });
+    }
+    if (!isObj(spec.opts)) return out;
+    const o = Object.assign({}, spec.opts);
+    if ('colors' in o) { if (Array.isArray(o.colors)) o.colors = o.colors.map((c, i) => (isColor(c) ? c : PALETTE[i % PALETTE.length])); else delete o.colors; }
+    if ('pointColor' in o && !isColor(o.pointColor)) delete o.pointColor;
+    for (const key of ['barBorder', 'sigStyle']) {
+      if (!(key in o)) continue;
+      if (!isObj(o[key])) delete o[key];
+      else if (o[key].color != null && !isColor(o[key].color)) { const { color, ...rest } = o[key]; o[key] = rest; }
+    }
+    if ('markers' in o) { if (Array.isArray(o.markers)) o.markers = o.markers.map((m) => (m == null || isMarker(m) ? m : null)); else delete o.markers; }
+    if ('marker' in o && !isMarker(o.marker)) delete o.marker;
+    if ('pointMarkers' in o) {
+      if (!isObj(o.pointMarkers)) delete o.pointMarkers;
+      else o.pointMarkers = Object.fromEntries(Object.entries(o.pointMarkers).filter(([, m]) => isMarker(m)));
+    }
+    for (const key of ['width', 'height', 'padL']) {
+      if (!(key in o)) continue;
+      const n = sizeOf(o[key]);
+      if (Number.isFinite(n)) o[key] = n; else delete o[key];
+    }
+    if ('margin' in o) {
+      if (!isObj(o.margin)) delete o.margin;
+      else {
+        const m = {};
+        for (const side of ['top', 'right', 'bottom', 'left']) { const n = sizeOf(o.margin[side]); if (Number.isFinite(n)) m[side] = n; }
+        o.margin = m;
+      }
+    }
+    out.opts = o;
+    return out;
+  }
   // SVG for one data-point marker centered at (cx,cy), sized to roughly match a
   // radius-r circle. opt: {fill, stroke, fillOpacity, strokeWidth, attrs}. `attrs` is
   // extra markup injected on the element (class + data-* so the app can hit-test the
@@ -70,8 +120,8 @@ const Charts = (function (FigureSVG) {
   // the marker's fill color so it reads on any background.
   function markerSVG(cx, cy, r, shape, opt) {
     opt = opt || {};
-    const fill = opt.fill || '#1c2733';
-    const stroke = opt.stroke || fill;
+    const fill = escAttr(opt.fill || '#1c2733');
+    const stroke = opt.stroke ? escAttr(opt.stroke) : fill;
     const fo = opt.fillOpacity != null ? opt.fillOpacity : 1;
     const sw = opt.strokeWidth != null ? opt.strokeWidth : 0.8;
     // strokeOpacity (optional): a marker faded under a comparison label (SIG_FADE)
@@ -453,12 +503,14 @@ const Charts = (function (FigureSVG) {
   // ---- shared frame ----
   let frameSink = null;   // set by withPlotFrame for the length of one build
   function frame(opts) {
-    const W = opts.width || 580, H = opts.height || 420;
+    // Sizes are numbers: a size given as text is read as its number, anything else as the default.
+    const W = +opts.width || 580, H = +opts.height || 420;
     const m = Object.assign({ top: 46, right: 24, bottom: 64, left: 70 }, opts.margin || {});
+    for (const side of ['top', 'right', 'bottom', 'left']) if (typeof m[side] !== 'number') m[side] = +m[side] || 0;
     // A canvas smaller than its margins leaves no plot area; never a negative one (invalid SVG).
     const pw = Math.max(0, W - m.left - m.right), ph = Math.max(0, H - m.top - m.bottom);
     // padL: extra left margin a compact figure adds to centre its plot (see columnFrame)
-    const f = { W, H, m, pw, ph, x0: m.left, x1: m.left + pw, y0: m.top, y1: m.top + ph, padL: opts.padL || 0 };
+    const f = { W, H, m, pw, ph, x0: m.left, x1: m.left + pw, y0: m.top, y1: m.top + ph, padL: +opts.padL || 0 };
     if (frameSink) frameSink(f);
     return f;
   }
@@ -800,7 +852,7 @@ const Charts = (function (FigureSVG) {
     const chosen = markStyleOf(opts).border;
     // A chosen border wins over "Bold border". cap keeps legend swatches readable.
     const width = chosen != null ? (cap ? Math.min(chosen, cap) : chosen) : b.bold ? Math.max(base * 2.2, 2.6) : base;
-    return { color, width, attr: `stroke="${color}" stroke-width="${width.toFixed(2)}"` };
+    return { color, width, attr: `stroke="${escAttr(color)}" stroke-width="${width.toFixed(2)}"` };
   }
   // Bar fill opacity (0 = see-through, 1 = solid). opts.barOpacity is the figure's
   // "Bar transparency" setting; without it each builder keeps its own default (`base`).
@@ -892,8 +944,8 @@ const Charts = (function (FigureSVG) {
     let s = '';
     // data-sig: the comparison's index in opts.sig, so a click can pick a bracket
     items.forEach(({ k, x1, x2, y, top, label, tx, ty }) => {
-      if (st.showLine) s += `<path d="M${x1} ${y} L${x1} ${top} L${x2} ${top} L${x2} ${y}" fill="none" stroke="${st.color}" stroke-width="${st.lineWidth}" data-sig="${k}"/>`;
-      s += `<text x="${tx}" y="${ty}" text-anchor="middle" font-size="${st.fontSize}" font-weight="${weight}" fill="${st.color}" data-sig="${k}">${esc(label)}</text>`;
+      if (st.showLine) s += `<path d="M${x1} ${y} L${x1} ${top} L${x2} ${top} L${x2} ${y}" fill="none" stroke="${escAttr(st.color)}" stroke-width="${st.lineWidth}" data-sig="${k}"/>`;
+      s += `<text x="${tx}" y="${ty}" text-anchor="middle" font-size="${st.fontSize}" font-weight="${weight}" fill="${escAttr(st.color)}" data-sig="${k}">${esc(label)}</text>`;
     });
     return s;
   }
@@ -1223,7 +1275,7 @@ const Charts = (function (FigureSVG) {
       const x = cx[i];
       const yTop = yOrBelow(f, sc, st.m), yBase = sc.toY(baseVal(sc));
       const col = colors[i % colors.length];
-      if (!geo || isFinite(st.m)) marks += `<rect x="${x - bw / 2}" y="${Math.min(yTop, yBase)}" width="${bw}" height="${Math.abs(yBase - yTop)}" fill="${col}" fill-opacity="${barFill}" ${barBorderOf(opts, col, 1.2).attr} rx="1.5"/>`;
+      if (!geo || isFinite(st.m)) marks += `<rect x="${x - bw / 2}" y="${Math.min(yTop, yBase)}" width="${bw}" height="${Math.abs(yBase - yTop)}" fill="${escAttr(col)}" fill-opacity="${barFill}" ${barBorderOf(opts, col, 1.2).attr} rx="1.5"/>`;
       // error bar, drawn over the points: they sit on it (or beside it, when the graph asks),
       // and the whisker reads through them
       let whisker = '';
@@ -1289,8 +1341,8 @@ const Charts = (function (FigureSVG) {
     names.forEach((name, i) => {
       const yy = y + i * gap, col = colors[i % colors.length];
       const sym = symbols && symbols[i];
-      if (sym) s += markerSVG(x + 6, yy - 2, sym.r != null ? sym.r : 4.4, sym.shape, { fill: sym.color, stroke: sym.color, fillOpacity: 1, strokeWidth: sym.border != null ? sym.border : 0.8, attrs: `class="legend-symbol" data-shape="${sym.shape}"` });
-      else s += `<rect x="${x}" y="${yy - 8}" width="12" height="12" fill="${col}" fill-opacity="${fillOpacity != null ? fillOpacity : 0.82}" ${barBorderOf(opts, col, 1, 2).attr}/>`;
+      if (sym) s += markerSVG(x + 6, yy - 2, sym.r != null ? sym.r : 4.4, sym.shape, { fill: sym.color, stroke: sym.color, fillOpacity: 1, strokeWidth: sym.border != null ? sym.border : 0.8, attrs: `class="legend-symbol" data-shape="${escAttr(sym.shape)}"` });
+      else s += `<rect x="${x}" y="${yy - 8}" width="12" height="12" fill="${escAttr(col)}" fill-opacity="${fillOpacity != null ? fillOpacity : 0.82}" ${barBorderOf(opts, col, 1, 2).attr}/>`;
       s += `<text x="${x + 18}" y="${yy + 2}" font-size="${textStyleOf(opts).legendSize}" fill="#1c2733">${esc(name)}</text>`;
     });
     return s + '</g>';
@@ -1431,19 +1483,19 @@ const Charts = (function (FigureSVG) {
       const x = cx[i];
       const col = colors[i % colors.length];
       const { q1, med, q3, lowF, highF, wlo, whi } = summ[i];
-      marks += `<rect x="${x - bw / 2}" y="${sc.toY(q3)}" width="${bw}" height="${sc.toY(q1) - sc.toY(q3)}" fill="${col}" fill-opacity="0.18" stroke="${col}" stroke-width="${mw(mk.border, 1.5)}"/>`;
-      marks += `<line x1="${x - bw / 2}" y1="${sc.toY(med)}" x2="${x + bw / 2}" y2="${sc.toY(med)}" stroke="${col}" stroke-width="${mw(mk.error, 2.2, 2.2 / 1.3)}"/>`;
-      marks += `<line x1="${x}" y1="${sc.toY(q3)}" x2="${x}" y2="${sc.toY(whi)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
-      marks += `<line x1="${x}" y1="${sc.toY(q1)}" x2="${x}" y2="${sc.toY(wlo)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
-      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(whi)}" x2="${x + bw / 4}" y2="${sc.toY(whi)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
-      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(wlo)}" x2="${x + bw / 4}" y2="${sc.toY(wlo)}" stroke="${col}" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      marks += `<rect x="${x - bw / 2}" y="${sc.toY(q3)}" width="${bw}" height="${sc.toY(q1) - sc.toY(q3)}" fill="${escAttr(col)}" fill-opacity="0.18" stroke="${escAttr(col)}" stroke-width="${mw(mk.border, 1.5)}"/>`;
+      marks += `<line x1="${x - bw / 2}" y1="${sc.toY(med)}" x2="${x + bw / 2}" y2="${sc.toY(med)}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 2.2, 2.2 / 1.3)}"/>`;
+      marks += `<line x1="${x}" y1="${sc.toY(q3)}" x2="${x}" y2="${sc.toY(whi)}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      marks += `<line x1="${x}" y1="${sc.toY(q1)}" x2="${x}" y2="${sc.toY(wlo)}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(whi)}" x2="${x + bw / 4}" y2="${sc.toY(whi)}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 1.3)}"/>`;
+      marks += `<line x1="${x - bw / 4}" y1="${sc.toY(wlo)}" x2="${x + bw / 4}" y2="${sc.toY(wlo)}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 1.3)}"/>`;
       // outliers sit on the centre line unless near-equal ones would hide each other.
       // Walk value indices in sorted order (stable) so each outlier keeps its sample ID.
       const byValue = g.values.map((_, k) => k).sort((a, b) => g.values[a] - g.values[b]);
       const outl = byValue.filter((k) => g.values[k] < lowF || g.values[k] > highF)
         .map((k) => ({ v: g.values[k], id: g.ids && g.ids[k], y: sc.toY(g.values[k]), pref: 0, r: markerRadius(mw(mk.point, 3), 'circle', mw(mk.pointBorder, 1.2, 1.5)) }));
       const { xs: outX, faded } = clearOfLabels(outl, x, bw / 4, columnReach(slot, outl), null, boxes);
-      outl.forEach((o, k) => { marks += `<circle class="box-outlier" cx="${(x + outX[k]).toFixed(2)}" cy="${o.y}" r="${mw(mk.point, 3)}" fill="none" stroke="${col}" stroke-width="${mw(mk.pointBorder, 1.2, 1.5)}"${faded[k] ? ` stroke-opacity="${SIG_FADE}" data-faded="1"` : ''} ${hoverAttrs(x + outX[k], o.y, pointTip(g.name, withId(o.id, [['Outlier', rawNum(o.v)]])))}/>`; });
+      outl.forEach((o, k) => { marks += `<circle class="box-outlier" cx="${(x + outX[k]).toFixed(2)}" cy="${o.y}" r="${mw(mk.point, 3)}" fill="none" stroke="${escAttr(col)}" stroke-width="${mw(mk.pointBorder, 1.2, 1.5)}"${faded[k] ? ` stroke-opacity="${SIG_FADE}" data-faded="1"` : ''} ${hoverAttrs(x + outX[k], o.y, pointTip(g.name, withId(o.id, [['Outlier', rawNum(o.v)]])))}/>`; });
       s += catText(opts, x, f.y1, ts.catSize, ' fill="#1c2733"', esc(xg.names[i]));
     });
     s += xGroupSVG(opts, f, xg, n, ts, mk);
@@ -1584,15 +1636,15 @@ const Charts = (function (FigureSVG) {
         c.steps.forEach((st) => { const x = scx.toX(st.time); up.push([x, toY(phi)]); dn.push([x, toY(plo)]); phi = st.hi != null ? st.hi : st.S; plo = st.lo != null ? st.lo : st.S; up.push([x, toY(phi)]); dn.push([x, toY(plo)]); });
         up.push([scx.toX(scx.max), toY(phi)]); dn.push([scx.toX(scx.max), toY(plo)]);
         let band = `M${up[0][0]} ${up[0][1]}`; up.forEach((p) => band += ` L${p[0]} ${p[1]}`); for (let k = dn.length - 1; k >= 0; k--) band += ` L${dn[k][0]} ${dn[k][1]}`;
-        cmarks += `<path d="${band} Z" fill="${col}" fill-opacity="0.1"/>`;
+        cmarks += `<path d="${band} Z" fill="${escAttr(col)}" fill-opacity="0.1"/>`;
       }
-      cmarks += `<path d="${path}" fill="none" stroke="${col}" stroke-width="${mw(mk.line, 2.2)}"/>`;
+      cmarks += `<path d="${path}" fill="none" stroke="${escAttr(col)}" stroke-width="${mw(mk.line, 2.2)}"/>`;
       // censor ticks
-      (c.censorTimes || []).forEach((t) => { const st = lastSAt(c.steps, t); const x = scx.toX(t), y = toY(st); cmarks += `<line x1="${x}" y1="${y - 4}" x2="${x}" y2="${y + 4}" stroke="${col}" stroke-width="${mw(mk.line, 1.6, 1.6 / 2.2)}"/>`; });
+      (c.censorTimes || []).forEach((t) => { const st = lastSAt(c.steps, t); const x = scx.toX(t), y = toY(st); cmarks += `<line x1="${x}" y1="${y - 4}" x2="${x}" y2="${y + 4}" stroke="${escAttr(col)}" stroke-width="${mw(mk.line, 1.6, 1.6 / 2.2)}"/>`; });
     });
     s += clipWrap(f, uid, cmarks);
     // legend (unless hidden)
-    if (legendShown(opts)) curves.forEach((c, ci) => { const col = c.color || colors[ci % colors.length]; const lx = f.x1 - 130, ly = f.y0 + 14 + ci * 18; s += `<line x1="${lx}" y1="${ly}" x2="${lx + 22}" y2="${ly}" stroke="${col}" stroke-width="${mw(mk.line, 2.6, 2.6 / 2.2)}"/>`; s += `<text x="${lx + 28}" y="${ly + 4}" font-size="${ts.curveLegendSize}" fill="#1c2733">${esc(c.name)}</text>`; });
+    if (legendShown(opts)) curves.forEach((c, ci) => { const col = c.color || colors[ci % colors.length]; const lx = f.x1 - 130, ly = f.y0 + 14 + ci * 18; s += `<line x1="${lx}" y1="${ly}" x2="${lx + 22}" y2="${ly}" stroke="${escAttr(col)}" stroke-width="${mw(mk.line, 2.6, 2.6 / 2.2)}"/>`; s += `<text x="${lx + 28}" y="${ly + 4}" font-size="${ts.curveLegendSize}" fill="#1c2733">${esc(c.name)}</text>`; });
     // numbers at risk
     if (opts.atRisk) {
       const ly0 = f.y1 + 56;
@@ -1600,8 +1652,8 @@ const Charts = (function (FigureSVG) {
       curves.forEach((c, ci) => {
         const col = c.color || colors[ci % colors.length];
         const y = ly0 + ci * 14;
-        s += `<text x="${f.x0 - 6}" y="${y + 14}" text-anchor="end" font-size="${ts.atRiskSize}" fill="${col}">${esc(c.name)}</text>`;
-        scx.ticks.forEach((t) => { if (scx.toX(t) < f.x0 - 0.5 || scx.toX(t) > f.x1 + 0.5) return; const nr = atRiskAt(c.steps, t, c.n0); s += `<text x="${scx.toX(t)}" y="${y + 14}" text-anchor="middle" font-size="${ts.atRiskSize}" fill="${col}">${nr}</text>`; });
+        s += `<text x="${f.x0 - 6}" y="${y + 14}" text-anchor="end" font-size="${ts.atRiskSize}" fill="${escAttr(col)}">${esc(c.name)}</text>`;
+        scx.ticks.forEach((t) => { if (scx.toX(t) < f.x0 - 0.5 || scx.toX(t) > f.x1 + 0.5) return; const nr = atRiskAt(c.steps, t, c.n0); s += `<text x="${scx.toX(t)}" y="${y + 14}" text-anchor="middle" font-size="${ts.atRiskSize}" fill="${escAttr(col)}">${nr}</text>`; });
       });
     }
     s += '</svg>';
@@ -1691,7 +1743,7 @@ const Charts = (function (FigureSVG) {
         const c = cs[i][j]; if (c.empty) continue;
         const col = colors[j % colors.length];
         const yTop = yOrBelow(f, sc, c.m), yBase = sc.toY(baseVal(sc));
-        marks += `<rect x="${bx - barW / 2}" y="${Math.min(yTop, yBase)}" width="${barW}" height="${Math.abs(yBase - yTop)}" fill="${col}" fill-opacity="${barFill}" ${barBorderOf(opts, col, 1.1).attr} rx="1.5"/>`;
+        marks += `<rect x="${bx - barW / 2}" y="${Math.min(yTop, yBase)}" width="${barW}" height="${Math.abs(yBase - yTop)}" fill="${escAttr(col)}" fill-opacity="${barFill}" ${barBorderOf(opts, col, 1.1).attr} rx="1.5"/>`;
         // points sit on the bar's centre line, under the error bar drawn after them (or beside it,
         // when the graph asks), as in barChart
         if (showPts) {
@@ -1714,8 +1766,8 @@ const Charts = (function (FigureSVG) {
     s += clipWrap(f, uid, marks);
     const gWeight = gst.bold ? 600 : 400;
     sigs.forEach(({ k, xL, xR, y, label, tx, ty }) => {
-      if (gst.showLine) s += `<path class="sig-annotation" d="M${xL} ${y} L${xL} ${y - 5} L${xR} ${y - 5} L${xR} ${y}" fill="none" stroke="${gst.color}" stroke-width="${gst.lineWidth}" data-sig="${k}"/>`;
-      s += `<text class="sig-annotation" x="${tx}" y="${ty}" text-anchor="middle" font-size="${gst.fontSize}" font-weight="${gWeight}" fill="${gst.color}" data-sig="${k}">${esc(label)}</text>`;
+      if (gst.showLine) s += `<path class="sig-annotation" d="M${xL} ${y} L${xL} ${y - 5} L${xR} ${y - 5} L${xR} ${y}" fill="none" stroke="${escAttr(gst.color)}" stroke-width="${gst.lineWidth}" data-sig="${k}"/>`;
+      s += `<text class="sig-annotation" x="${tx}" y="${ty}" text-anchor="middle" font-size="${gst.fontSize}" font-weight="${gWeight}" fill="${escAttr(gst.color)}" data-sig="${k}">${esc(label)}</text>`;
     });
     // legend
     s += chartLegend(f, colNames, colors, opts, barFill,
@@ -1787,13 +1839,13 @@ const Charts = (function (FigureSVG) {
         previous = { x, y };
         if (hasBar(p)) {
           const yhi = yOrBelow(f, sc, upperEnd(p)), ylo = yOrBelow(f, sc, lowerEnd(p));
-          marks += `<line x1="${x}" y1="${yhi}" x2="${x}" y2="${ylo}" stroke="${col}" stroke-width="${mw(mk.error, 1.2)}"/>`;
-          marks += `<line x1="${x - 5}" y1="${yhi}" x2="${x + 5}" y2="${yhi}" stroke="${col}" stroke-width="${mw(mk.error, 1.2)}"/>`;
-          marks += `<line x1="${x - 5}" y1="${ylo}" x2="${x + 5}" y2="${ylo}" stroke="${col}" stroke-width="${mw(mk.error, 1.2)}"/>`;
+          marks += `<line x1="${x}" y1="${yhi}" x2="${x}" y2="${ylo}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 1.2)}"/>`;
+          marks += `<line x1="${x - 5}" y1="${yhi}" x2="${x + 5}" y2="${yhi}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 1.2)}"/>`;
+          marks += `<line x1="${x - 5}" y1="${ylo}" x2="${x + 5}" y2="${ylo}" stroke="${escAttr(col)}" stroke-width="${mw(mk.error, 1.2)}"/>`;
         }
         if (opts.showPoints !== false) marks += markerSVG(x, y, mw(mk.point, 3.8), ptShape(opts, j, i, shape), { fill: col, stroke: col, fillOpacity: 0.9, strokeWidth: mw(mk.pointBorder, 0.8), attrs: ptAttrs(j, i, x, y, lineTip(ser, i, p)) });
       });
-      marks += `<path class="grouped-line-series" data-series="${escAttr(ser.name)}" d="${path}" fill="none" stroke="${col}" stroke-width="${mw(mk.line, 2.2)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+      marks += `<path class="grouped-line-series" data-series="${escAttr(ser.name)}" d="${path}" fill="none" stroke="${escAttr(col)}" stroke-width="${mw(mk.line, 2.2)}" stroke-linejoin="round" stroke-linecap="round"/>`;
     });
     s += clipWrap(f, uid, marks);
     // The key's symbols follow a chosen point size in proportion (4.4 beside a 3.8 point),
@@ -1880,7 +1932,7 @@ const Charts = (function (FigureSVG) {
     img.src = url;
   }
 
-  return { XGROUP_CHARTS, xGroupSpans, SLANT_CHARTS, LEGEND_CHARTS, SWAP_CHARTS, ERRBAR_POINT_CHARTS, SIG_OFFSET_PT, sigPaths, FONT_FAMILIES, PALETTE, PALETTES, CB_FALLBACK, MARKERS, MARK_PT, MARK_FIELDS, MARK_USES, normalizeMarkStyle, FIG_WIDTH: FIG_W, paletteById, expandPalette, markerSVG, swarmOffsets, barChart, dotPlot, boxPlot, pairedPlot, xyPlot, survivalPlot, groupedBar, groupedLine, groupedAsDrawn, seriesColors, fromSpec, withPlotFrame, svgToPNG, MEDIAN_ERRORS, medianStat, medianCI95, percentileOf, boxSummary, niceTicks, sigStyleOf, textStyleOf, barOpacityOf, textWidth, SIG_FADE };
+  return { XGROUP_CHARTS, xGroupSpans, SLANT_CHARTS, LEGEND_CHARTS, SWAP_CHARTS, ERRBAR_POINT_CHARTS, SIG_OFFSET_PT, sigPaths, FONT_FAMILIES, PALETTE, PALETTES, CB_FALLBACK, MARKERS, MARK_PT, MARK_FIELDS, MARK_USES, normalizeMarkStyle, cleanStoredSpec, isColor, FIG_WIDTH: FIG_W, paletteById, expandPalette, markerSVG, swarmOffsets, barChart, dotPlot, boxPlot, pairedPlot, xyPlot, survivalPlot, groupedBar, groupedLine, groupedAsDrawn, seriesColors, fromSpec, withPlotFrame, svgToPNG, MEDIAN_ERRORS, medianStat, medianCI95, percentileOf, boxSummary, niceTicks, sigStyleOf, textStyleOf, barOpacityOf, textWidth, SIG_FADE };
 })(typeof FigureSVG !== 'undefined' ? FigureSVG : require('./figure-svg.js'));
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Charts;

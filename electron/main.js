@@ -7,6 +7,18 @@ const { readRecovery, writeRecovery } = require('./project-session');
 const AssetCarry = require('./asset-carry');
 const ProjectFile = require('./project-file');
 const ProjectMigrations = require('../js/project-migrations.js');
+const { fileURLToPath } = require('url');
+
+// MinaStat's own page. Only that page may use the app's functions or be handed a project: the window
+// never shows another one (createWindow), and every request and every call into the page checks again.
+// Addresses are compared as paths, not as text: Node and Chromium write some characters differently in
+// an address, and Chromium writes a Windows drive letter as a capital.
+const APP_PAGE = path.join(__dirname, '..', 'index.html');
+const plainPath = (file) => path.resolve(file).replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+function isAppPage(url) {
+  try { const u = new URL(url); return u.protocol === 'file:' && !u.search && plainPath(fileURLToPath(u)) === plainPath(APP_PAGE); } catch (e) { return false; }
+}
+const fromAppPage = (frame) => !!frame && isAppPage(frame.url);
 
 let win;
 // Absolute path of the project file currently being edited, or null when the
@@ -33,6 +45,7 @@ async function runProject(js, context) {
   // A request to a window that closes meanwhile may never settle; end it so the
   // project queue cannot stall for the next window.
   const contents = context.window.webContents;
+  if (!isAppPage(contents.getURL())) throw new Error('The window does not show MinaStat.');
   let gone, result;
   const closed = new Promise((_, reject) => {
     gone = () => reject(Object.assign(new Error('The project window closed during this operation'), { windowClosed: true }));
@@ -174,6 +187,13 @@ function createWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // The window shows MinaStat's page and nothing else. Every link of the app opens in a new window
+  // (above) or stays in the page (Help), and Reload is not a change the page asks for, so a page change
+  // the page asks for (a link, a script, a refresh) or a redirect is refused, and nothing opens instead.
+  const refuse = (event) => event.preventDefault();
+  win.webContents.on('will-navigate', refuse);
+  win.webContents.on('will-frame-navigate', refuse);
+  win.webContents.on('will-redirect', refuse);
   const owner = win;
   // Closing the window (or quitting) first offers to save real changes.
   let closeApproved = false, closing = false;
@@ -189,7 +209,9 @@ function createWindow() {
       if (quitting) app.quit(); else owner.close();
     });
   });
-  win.webContents.on('did-start-loading', () => {
+  // A new page has replaced the old one (Reload): everything that belonged to the old page ends. Not on
+  // 'did-start-loading', which also fires for a page change that is then refused and for an in-page #link.
+  win.webContents.on('did-navigate', () => {
     if (owner !== win) return;
     documentVersion++;
     currentProjectPath = null;
@@ -201,8 +223,8 @@ function createWindow() {
   buildMenu();
 }
 
-// Run JS in the renderer's page context and get the result back.
-function run(js) { return win.webContents.executeJavaScript(js, true); }
+// Run JS in the renderer's page context and get the result back (null when the window does not show MinaStat).
+function run(js) { return isAppPage(win.webContents.getURL()) ? win.webContents.executeJavaScript(js, true) : Promise.resolve(null); }
 
 // Record the active project file and reflect its name in the window title and
 // the in-app UI. Passing null marks the workspace as an unsaved project.
@@ -494,7 +516,7 @@ function projectIPC(channel, operation) {
     const sender = event.sender;
     const frame = event.senderFrame;
     return queueProject((context) => {
-      if (!win || win.isDestroyed() || sender !== win.webContents || frame !== win.webContents.mainFrame) {
+      if (!win || win.isDestroyed() || sender !== win.webContents || frame !== win.webContents.mainFrame || !fromAppPage(frame)) {
         throw new Error('Project request from an inactive window');
       }
       return operation(context, ...args);
