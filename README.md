@@ -58,7 +58,7 @@ Every release is archived on Zenodo with a DOI of its own, shown on its
 and always leads to the latest one; cite the DOI of the version you used.
 
 > Minassian, D. (2026). *MinaStat: scientific statistics and graphs* (Version 1.5.1)
-> [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25427139
+> [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25615312
 
 GitHub's **Cite this repository** button gives the same reference in APA and BibTeX form
 (it reads [`CITATION.cff`](CITATION.cff)). The version is shown in the installer's name and
